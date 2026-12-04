@@ -1,0 +1,3 @@
+# Dependencies are added step by step as we build each module.
+# Module 2 (Brain): requests
+requests>=2.31.0

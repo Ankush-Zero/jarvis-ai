@@ -1,0 +1,22 @@
+# Python virtual environment & caches
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment variables & secrets
+.env
+.env.local
+
+# Local user data & notes created by Jarvis
+data/
+logs/
+*.wav
+*.mp3
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
