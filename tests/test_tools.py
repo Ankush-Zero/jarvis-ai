@@ -1,0 +1,64 @@
+"""Unit tests for jarvis.tools (safe system control actions)."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from jarvis.tools import (
+    execute_tool,
+    get_current_datetime,
+    get_system_status,
+    open_application,
+    open_website,
+    read_notes,
+    save_note,
+    set_volume,
+)
+
+
+class TestJarvisTools(unittest.TestCase):
+    def test_get_current_datetime_returns_formatted_string(self) -> None:
+        result = get_current_datetime()
+        self.assertIn("Current local date and time:", result)
+
+    def test_open_application_rejects_unlisted_app(self) -> None:
+        result = open_application("rm -rf /")
+        self.assertIn("Unsupported app", result)
+
+    def test_open_application_launches_allowlisted_app(self) -> None:
+        with patch("jarvis.tools.os.startfile", create=True) as mock_start:
+            result = open_application("Notepad")
+        mock_start.assert_called_once_with("notepad.exe")
+        self.assertEqual(result, "Opened notepad.")
+
+    def test_open_website_normalizes_shortcut_and_blocks_bad_scheme(self) -> None:
+        with patch("jarvis.tools.webbrowser.open") as mock_open:
+            res = open_website("youtube")
+        mock_open.assert_called_once_with("https://www.youtube.com")
+        self.assertIn("https://www.youtube.com", res)
+
+        blocked = open_website("file:///C:/Windows/System32")
+        self.assertIn("Blocked unsupported URL scheme", blocked)
+
+    def test_save_and_read_notes_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            notes_file = Path(tmp_dir) / "notes.txt"
+            self.assertIn("do not have any saved notes", read_notes(notes_file))
+            save_note("Buy milk", notes_path=notes_file)
+            output = read_notes(notes_file)
+            self.assertIn("Buy milk", output)
+
+    def test_get_system_status_includes_disk(self) -> None:
+        status = get_system_status()
+        self.assertIn("Disk (", status)
+
+    def test_set_volume_rejects_invalid_action(self) -> None:
+        self.assertIn("Invalid volume action", set_volume("max_blast"))
+
+    def test_execute_tool_handles_unknown_tool(self) -> None:
+        self.assertEqual(execute_tool("nonexistent", {}), "Unknown tool 'nonexistent'.")
+
+
+if __name__ == "__main__":
+    unittest.main()

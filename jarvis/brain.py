@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Iterator
+from typing import Any, Callable, Iterator
 
 import requests
 
@@ -13,6 +13,9 @@ from jarvis.config import (
     OLLAMA_BASE_URL,
     SYSTEM_PROMPT,
 )
+from jarvis.tools import TOOL_DEFINITIONS, execute_tool
+
+ToolCallback = Callable[[str, dict[str, Any], str], None]
 
 
 class BrainError(RuntimeError):
@@ -20,7 +23,7 @@ class BrainError(RuntimeError):
 
 
 class JarvisBrain:
-    """Manages conversation memory and chats with a local Ollama model."""
+    """Manages conversation memory, tool calling, and chats with a local Ollama model."""
 
     def __init__(
         self,
@@ -29,13 +32,17 @@ class JarvisBrain:
         system_prompt: str = SYSTEM_PROMPT,
         max_history: int = MAX_HISTORY_MESSAGES,
         timeout: int = 120,
+        tools: list[dict[str, Any]] | None = None,
+        tool_executor: Callable[[str, dict[str, Any]], str] = execute_tool,
     ) -> None:
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.system_prompt = system_prompt
         self.max_history = max_history
         self.timeout = timeout
-        self.history: list[dict[str, str]] = []
+        self.tools = TOOL_DEFINITIONS if tools is None else tools
+        self.tool_executor = tool_executor
+        self.history: list[dict[str, Any]] = []
 
     def reset(self) -> None:
         """Clear conversation history (short-term memory)."""
@@ -52,7 +59,7 @@ class JarvisBrain:
         except requests.RequestException:
             return False, []
 
-    def _build_messages(self, user_message: str) -> list[dict[str, str]]:
+    def _build_messages(self, user_message: str) -> list[dict[str, Any]]:
         """Combine system instructions, recent memory, and the new user prompt."""
         recent = self.history[-self.max_history :] if self.max_history > 0 else []
         return [
@@ -89,18 +96,18 @@ class JarvisBrain:
                 f"Ollama returned HTTP {response.status_code}: {response.text.strip()}"
             )
 
-    def chat_stream(self, user_message: str) -> Iterator[str]:
-        """Send a message to Ollama and yield reply chunks as they arrive."""
-        cleaned = user_message.strip()
-        if not cleaned:
-            return
-
-        payload = {
+    def _stream_once(
+        self, messages: list[dict[str, Any]]
+    ) -> Iterator[tuple[str, list[dict[str, Any]]]]:
+        """Run one streaming /api/chat round, yielding (text_chunk, tool_calls)."""
+        payload: dict[str, Any] = {
             "model": self.model,
-            "messages": self._build_messages(cleaned),
+            "messages": messages,
             "stream": True,
             "keep_alive": "10m",
         }
+        if self.tools:
+            payload["tools"] = self.tools
 
         try:
             with requests.post(
@@ -114,8 +121,7 @@ class JarvisBrain:
                         f"Ollama returned HTTP {response.status_code}: {response.text.strip()}"
                     )
 
-                chunks: list[str] = []
-                # chunk_size=None reads network chunks immediately without 512-byte buffering.
+                collected_tool_calls: list[dict[str, Any]] = []
                 for raw_line in response.iter_lines(chunk_size=None, decode_unicode=True):
                     if not raw_line:
                         continue
@@ -123,16 +129,18 @@ class JarvisBrain:
                     if "error" in event:
                         raise BrainError(f"Ollama error: {event['error']}")
 
-                    token = event.get("message", {}).get("content", "")
+                    message = event.get("message", {})
+                    token = message.get("content", "")
                     if token:
-                        chunks.append(token)
-                        yield token
+                        yield token, []
+
+                    if message.get("tool_calls"):
+                        collected_tool_calls.extend(message["tool_calls"])
 
                     if event.get("done"):
+                        if collected_tool_calls:
+                            yield "", collected_tool_calls
                         break
-
-                full_reply = "".join(chunks)
-                self._record_turn(cleaned, full_reply)
         except requests.ConnectionError as exc:
             raise BrainError(
                 f"Cannot connect to Ollama at {self.base_url}. Make sure Ollama is running."
@@ -140,6 +148,66 @@ class JarvisBrain:
         except requests.RequestException as exc:
             raise BrainError(f"Request to Ollama failed: {exc}") from exc
 
-    def chat(self, user_message: str) -> str:
+    def chat_stream(
+        self,
+        user_message: str,
+        on_tool_call: ToolCallback | None = None,
+        max_tool_rounds: int = 3,
+    ) -> Iterator[str]:
+        """Send a message, execute any requested tools, and yield reply chunks."""
+        cleaned = user_message.strip()
+        if not cleaned:
+            return
+
+        messages = self._build_messages(cleaned)
+        final_chunks: list[str] = []
+
+        for _ in range(max_tool_rounds + 1):
+            round_text: list[str] = []
+            tool_calls: list[dict[str, Any]] = []
+
+            for token, calls in self._stream_once(messages):
+                if token:
+                    round_text.append(token)
+                    final_chunks.append(token)
+                    yield token
+                if calls:
+                    tool_calls.extend(calls)
+
+            if not tool_calls:
+                break
+
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "".join(round_text),
+                    "tool_calls": tool_calls,
+                }
+            )
+
+            for call in tool_calls:
+                fn = call.get("function", {})
+                tool_name = str(fn.get("name", ""))
+                raw_args = fn.get("arguments", {})
+                if isinstance(raw_args, str):
+                    try:
+                        raw_args = json.loads(raw_args)
+                    except json.JSONDecodeError:
+                        raw_args = {}
+                args = raw_args if isinstance(raw_args, dict) else {}
+
+                result = self.tool_executor(tool_name, args)
+                if on_tool_call is not None:
+                    on_tool_call(tool_name, args, result)
+
+                messages.append({"role": "tool", "content": result})
+
+        self._record_turn(cleaned, "".join(final_chunks))
+
+    def chat(
+        self,
+        user_message: str,
+        on_tool_call: ToolCallback | None = None,
+    ) -> str:
         """Convenience helper that collects the streamed reply into one string."""
-        return "".join(self.chat_stream(user_message))
+        return "".join(self.chat_stream(user_message, on_tool_call=on_tool_call))

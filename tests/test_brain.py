@@ -62,6 +62,48 @@ class TestJarvisBrain(unittest.TestCase):
         self.assertEqual(sent_payload["model"], "qwen2.5:3b")
         self.assertEqual(sent_payload["messages"], [])
 
+    def test_chat_executes_tool_call_and_returns_followup_reply(self) -> None:
+        tool_resp = MagicMock()
+        tool_resp.__enter__.return_value = tool_resp
+        tool_resp.status_code = 200
+        tool_resp.iter_lines.return_value = [
+            json.dumps(
+                {
+                    "message": {
+                        "content": "",
+                        "tool_calls": [
+                            {"function": {"name": "open_application", "arguments": {"app_name": "notepad"}}}
+                        ],
+                    },
+                    "done": True,
+                }
+            )
+        ]
+
+        final_resp = MagicMock()
+        final_resp.__enter__.return_value = final_resp
+        final_resp.status_code = 200
+        final_resp.iter_lines.return_value = [
+            json.dumps({"message": {"content": "Opened Notepad for you."}, "done": True})
+        ]
+
+        recorded_actions: list[tuple[str, dict, str]] = []
+        brain = JarvisBrain(
+            tool_executor=lambda name, args: f"ran {name}:{args['app_name']}",
+        )
+
+        with patch("jarvis.brain.requests.post", side_effect=[tool_resp, final_resp]) as mock_post:
+            reply = brain.chat(
+                "Open notepad",
+                on_tool_call=lambda n, a, r: recorded_actions.append((n, a, r)),
+            )
+
+        self.assertEqual(reply, "Opened Notepad for you.")
+        self.assertEqual(recorded_actions, [("open_application", {"app_name": "notepad"}, "ran open_application:notepad")])
+        self.assertEqual(mock_post.call_count, 2)
+        second_messages = mock_post.call_args_list[1].kwargs["json"]["messages"]
+        self.assertEqual(second_messages[-1], {"role": "tool", "content": "ran open_application:notepad"})
+
     def test_connection_error_raises_brain_error(self) -> None:
         brain = JarvisBrain()
         with patch(

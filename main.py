@@ -11,6 +11,13 @@ from jarvis.voice_out import VoiceOutput, VoiceOutputError
 STOP_TALK_PHRASES = {"stop listening", "exit voice", "stop talking"}
 
 
+def _print_tool_action(name: str, args: dict[str, object], result: str) -> None:
+    """Show the user which local system tool Jarvis ran."""
+    arg_str = ", ".join(f"{k}={v!r}" for k, v in args.items())
+    print(f"\r[Action] {name}({arg_str}) -> {result}")
+    print("Jarvis: (thinking...)", end="", flush=True)
+
+
 def handle_turn(
     brain: JarvisBrain,
     speaker: VoiceOutput | None,
@@ -22,7 +29,7 @@ def handle_turn(
     reply_chunks: list[str] = []
     first_chunk = True
     try:
-        for chunk in brain.chat_stream(user_input):
+        for chunk in brain.chat_stream(user_input, on_tool_call=_print_tool_action):
             if first_chunk:
                 print("\rJarvis:              \rJarvis: ", end="", flush=True)
                 first_chunk = False
