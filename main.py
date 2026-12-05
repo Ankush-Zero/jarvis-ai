@@ -1,12 +1,15 @@
-"""Command-line chat & two-way voice entry point for Jarvis (Module 3B)."""
+"""Command-line chat, voice, wake-word, and web dashboard entry point."""
 
 from __future__ import annotations
 
+import argparse
 import time
 
 from jarvis.brain import BrainError, JarvisBrain
 from jarvis.voice_in import VoiceInput, VoiceInputError
 from jarvis.voice_out import VoiceOutput, VoiceOutputError
+from jarvis.wake_word import WakeWordListener
+from jarvis.web import WebUIError, run_web_server
 
 STOP_TALK_PHRASES = {"stop listening", "exit voice", "stop talking"}
 
@@ -78,11 +81,69 @@ def run_talk_loop(
         time.sleep(0.25)
 
 
+def run_wake_word_loop(
+    brain: JarvisBrain,
+    listener: VoiceInput,
+    speaker: VoiceOutput | None,
+    voice_enabled: bool,
+) -> None:
+    """Wait passively for 'Hey Jarvis', reply 'Yes sir!', and run the spoken command."""
+    wake = WakeWordListener(listener)
+    print("Wake-word mode ON. Say 'Hey Jarvis' anytime (or press Ctrl+C to return).\n")
+    while True:
+        try:
+            print("[Waiting for 'Hey Jarvis'...]", flush=True)
+            inline_command = wake.wait_for_wake_word()
+        except KeyboardInterrupt:
+            print("\nExiting wake-word mode.\n")
+            break
+        except VoiceInputError as err:
+            print(f"[Voice Input Error] {err}\n")
+            break
+
+        if inline_command:
+            command = inline_command
+            print(f"You (wake+voice): {command}")
+        else:
+            print("Jarvis: Yes sir!")
+            if voice_enabled and speaker is not None:
+                speaker.speak("Yes sir!")
+            time.sleep(0.2)
+            print("[Listening for command...]", flush=True)
+            command = listener.listen()
+            if not command:
+                print("[Didn't catch a command.]\n")
+                continue
+            print(f"You (voice): {command}")
+
+        if any(phrase in command.lower() for phrase in STOP_TALK_PHRASES):
+            print("Jarvis: Returning to text prompt.\n")
+            break
+
+        handle_turn(brain, speaker, command, voice_enabled)
+        time.sleep(0.25)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Jarvis AI Assistant")
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="Launch the Jarvis Web UI Dashboard at http://127.0.0.1:8000",
+    )
+    args = parser.parse_args()
+
+    if args.web:
+        try:
+            run_web_server()
+        except WebUIError as err:
+            print(f"[Error] {err}")
+        return
+
     brain = JarvisBrain()
     running, models = brain.check_status()
 
-    print("=== Jarvis AI (Text + Two-Way Voice v0.3) ===")
+    print("=== Jarvis AI (Chat + Voice + System Control + Wake Word v0.5) ===")
     if not running:
         print(
             f"[!] Ollama is not running at {brain.base_url}.\n"
@@ -131,8 +192,9 @@ def main() -> None:
     print(
         f"Ready! Voice output: {'ON' if voice_enabled else 'OFF'} | "
         f"Mic input: {'READY' if listener else 'UNAVAILABLE'}\n"
-        "Tips: Type a message, press Enter on a blank line to speak once, "
-        "'/talk' for hands-free loop, '/voice' mute/unmute, '/reset', '/exit'.\n"
+        "Tips: Type a message, press Enter to speak once, '/wake' for 'Hey Jarvis' mode, "
+        "'/talk' for continuous voice, '/voice' mute/unmute, '/reset', '/exit'.\n"
+        "      (Or run 'python main.py --web' for the browser dashboard.)\n"
     )
 
     while True:
@@ -177,6 +239,12 @@ def main() -> None:
                 print("[!] Install voice packages first: .\\venv\\Scripts\\pip install -r requirements.txt\n")
             else:
                 run_talk_loop(brain, listener, speaker, voice_enabled)
+            continue
+        if cmd == "/wake":
+            if listener is None:
+                print("[!] Install voice packages first: .\\venv\\Scripts\\pip install -r requirements.txt\n")
+            else:
+                run_wake_word_loop(brain, listener, speaker, voice_enabled)
             continue
 
         handle_turn(brain, speaker, user_input, voice_enabled)
