@@ -1,3 +1,6 @@
 # Dependencies are added step by step as we build each module.
 # Module 2 (Brain): requests
 requests>=2.31.0
+
+# Module 3A (Voice Output - offline Windows SAPI5 TTS)
+pyttsx3>=2.90
