@@ -1,14 +1,81 @@
-"""Command-line chat & voice entry point for Jarvis (Module 3A)."""
+"""Command-line chat & two-way voice entry point for Jarvis (Module 3B)."""
+
+from __future__ import annotations
+
+import time
 
 from jarvis.brain import BrainError, JarvisBrain
+from jarvis.voice_in import VoiceInput, VoiceInputError
 from jarvis.voice_out import VoiceOutput, VoiceOutputError
+
+STOP_TALK_PHRASES = {"stop listening", "exit voice", "stop talking"}
+
+
+def handle_turn(
+    brain: JarvisBrain,
+    speaker: VoiceOutput | None,
+    user_input: str,
+    voice_enabled: bool,
+) -> None:
+    """Send a single user message to Jarvis, stream the reply, and speak it."""
+    print("Jarvis: (thinking...)", end="", flush=True)
+    reply_chunks: list[str] = []
+    first_chunk = True
+    try:
+        for chunk in brain.chat_stream(user_input):
+            if first_chunk:
+                print("\rJarvis:              \rJarvis: ", end="", flush=True)
+                first_chunk = False
+            print(chunk, end="", flush=True)
+            reply_chunks.append(chunk)
+        if first_chunk:
+            print("\rJarvis: (no response returned)", end="")
+        print("\n")
+
+        if voice_enabled and speaker is not None and reply_chunks:
+            speaker.speak("".join(reply_chunks))
+    except BrainError as err:
+        print(f"\n[Error] {err}\n")
+
+
+def run_talk_loop(
+    brain: JarvisBrain,
+    listener: VoiceInput,
+    speaker: VoiceOutput | None,
+    voice_enabled: bool,
+) -> None:
+    """Continuous hands-free voice loop until the user says 'stop listening'."""
+    print("Hands-free voice mode ON. Say 'stop listening' or press Ctrl+C to return.\n")
+    while True:
+        try:
+            print("[Listening... speak now]", flush=True)
+            spoken_text = listener.listen()
+        except KeyboardInterrupt:
+            print("\nExiting hands-free voice mode.\n")
+            break
+        except VoiceInputError as err:
+            print(f"[Voice Input Error] {err}\n")
+            break
+
+        if not spoken_text:
+            print("[No speech detected]\n")
+            continue
+
+        print(f"You (voice): {spoken_text}")
+        if any(phrase in spoken_text.lower() for phrase in STOP_TALK_PHRASES):
+            print("Jarvis: Returning to text prompt.\n")
+            break
+
+        handle_turn(brain, speaker, spoken_text, voice_enabled)
+        # Brief pause so the mic does not pick up the tail of Jarvis's speaker output.
+        time.sleep(0.25)
 
 
 def main() -> None:
     brain = JarvisBrain()
     running, models = brain.check_status()
 
-    print("=== Jarvis AI (Chat + Voice Output v0.2) ===")
+    print("=== Jarvis AI (Text + Two-Way Voice v0.3) ===")
     if not running:
         print(
             f"[!] Ollama is not running at {brain.base_url}.\n"
@@ -32,62 +99,80 @@ def main() -> None:
     except VoiceOutputError as err:
         print(f"[Note] Voice output disabled: {err}")
 
+    listener: VoiceInput | None = None
+    try:
+        listener = VoiceInput()
+    except VoiceInputError as err:
+        print(f"[Note] Voice input disabled: {err}")
+
     print(f"Connected to Ollama using model '{brain.model}'.")
-    print("Loading model into memory (first start may take 10-30s)...", flush=True)
+    print("Loading AI brain into memory (first start may take 10-30s)...", flush=True)
     try:
         brain.warm_up()
     except BrainError as err:
         print(f"[Error] {err}")
         return
 
-    voice_state = "ON" if voice_enabled else "OFF"
+    if listener is not None:
+        print(f"Loading speech recognition model '{listener.model_size}'...", flush=True)
+        try:
+            listener.warm_up()
+        except Exception as err:
+            print(f"[Note] Could not load Whisper model: {err}")
+            listener = None
+
     print(
-        f"Ready! Voice output is {voice_state}. "
-        "Commands: '/voice' toggle speech, '/reset' clear memory, '/exit' quit.\n"
+        f"Ready! Voice output: {'ON' if voice_enabled else 'OFF'} | "
+        f"Mic input: {'READY' if listener else 'UNAVAILABLE'}\n"
+        "Tips: Type a message, press Enter on a blank line to speak once, "
+        "'/talk' for hands-free loop, '/voice' mute/unmute, '/reset', '/exit'.\n"
     )
 
     while True:
         try:
-            user_input = input("You: ").strip()
+            user_input = input("You (or Enter to speak): ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nGoodbye.")
             break
 
         if not user_input:
-            continue
-        if user_input.lower() in {"/exit", "/quit"}:
+            if listener is None:
+                print("[!] Voice input unavailable. Install packages or type a message.\n")
+                continue
+            print("[Listening... speak now]", flush=True)
+            try:
+                user_input = listener.listen()
+            except VoiceInputError as err:
+                print(f"[Voice Input Error] {err}\n")
+                continue
+            if not user_input:
+                print("[Didn't catch anything. Try again.]\n")
+                continue
+            print(f"You (voice): {user_input}")
+
+        cmd = user_input.lower()
+        if cmd in {"/exit", "/quit"}:
             print("Goodbye.")
             break
-        if user_input.lower() == "/reset":
+        if cmd == "/reset":
             brain.reset()
             print("Jarvis: Memory cleared.\n")
             continue
-        if user_input.lower() == "/voice":
+        if cmd == "/voice":
             if speaker is None:
                 print("[!] Install pyttsx3 first: .\\venv\\Scripts\\pip install -r requirements.txt\n")
             else:
                 voice_enabled = not voice_enabled
                 print(f"Jarvis: Voice output turned {'ON' if voice_enabled else 'OFF'}.\n")
             continue
+        if cmd == "/talk":
+            if listener is None:
+                print("[!] Install voice packages first: .\\venv\\Scripts\\pip install -r requirements.txt\n")
+            else:
+                run_talk_loop(brain, listener, speaker, voice_enabled)
+            continue
 
-        print("Jarvis: (thinking...)", end="", flush=True)
-        reply_chunks: list[str] = []
-        first_chunk = True
-        try:
-            for chunk in brain.chat_stream(user_input):
-                if first_chunk:
-                    print("\rJarvis:              \rJarvis: ", end="", flush=True)
-                    first_chunk = False
-                print(chunk, end="", flush=True)
-                reply_chunks.append(chunk)
-            if first_chunk:
-                print("\rJarvis: (no response returned)", end="")
-            print("\n")
-
-            if voice_enabled and speaker is not None and reply_chunks:
-                speaker.speak("".join(reply_chunks))
-        except BrainError as err:
-            print(f"\n[Error] {err}\n")
+        handle_turn(brain, speaker, user_input, voice_enabled)
 
 
 if __name__ == "__main__":

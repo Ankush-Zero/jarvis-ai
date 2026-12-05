@@ -4,3 +4,8 @@ requests>=2.31.0
 
 # Module 3A (Voice Output - offline Windows SAPI5 TTS)
 pyttsx3>=2.90
+
+# Module 3B (Voice Input - microphone capture + offline Whisper STT)
+sounddevice>=0.4.6
+numpy>=1.24.0
+faster-whisper>=1.0.0
