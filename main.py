@@ -24,7 +24,14 @@ def main() -> None:
         return
 
     print(f"Connected to Ollama using model '{brain.model}'.")
-    print("Type your message, '/reset' to clear memory, or '/exit' to quit.\n")
+    print("Loading model into memory (first start may take 10-30s)...", flush=True)
+    try:
+        brain.warm_up()
+    except BrainError as err:
+        print(f"[Error] {err}")
+        return
+
+    print("Ready! Type your message, '/reset' to clear memory, or '/exit' to quit.\n")
 
     while True:
         try:
@@ -43,10 +50,16 @@ def main() -> None:
             print("Jarvis: Memory cleared.\n")
             continue
 
-        print("Jarvis: ", end="", flush=True)
+        print("Jarvis: (thinking...)", end="", flush=True)
+        first_chunk = True
         try:
             for chunk in brain.chat_stream(user_input):
+                if first_chunk:
+                    print("\rJarvis:              \rJarvis: ", end="", flush=True)
+                    first_chunk = False
                 print(chunk, end="", flush=True)
+            if first_chunk:
+                print("\rJarvis: (no response returned)", end="")
             print("\n")
         except BrainError as err:
             print(f"\n[Error] {err}\n")

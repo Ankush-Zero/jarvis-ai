@@ -68,6 +68,27 @@ class JarvisBrain:
         if self.max_history > 0 and len(self.history) > self.max_history:
             self.history = self.history[-self.max_history :]
 
+    def warm_up(self) -> None:
+        """Preload the model into memory so the first chat turn responds immediately."""
+        payload = {"model": self.model, "messages": [], "keep_alive": "10m"}
+        try:
+            response = requests.post(
+                f"{self.base_url}/api/chat",
+                json=payload,
+                timeout=self.timeout,
+            )
+        except requests.ConnectionError as exc:
+            raise BrainError(
+                f"Cannot connect to Ollama at {self.base_url}. Make sure Ollama is running."
+            ) from exc
+        except requests.RequestException as exc:
+            raise BrainError(f"Failed to warm up model '{self.model}': {exc}") from exc
+
+        if response.status_code != 200:
+            raise BrainError(
+                f"Ollama returned HTTP {response.status_code}: {response.text.strip()}"
+            )
+
     def chat_stream(self, user_message: str) -> Iterator[str]:
         """Send a message to Ollama and yield reply chunks as they arrive."""
         cleaned = user_message.strip()
@@ -78,45 +99,46 @@ class JarvisBrain:
             "model": self.model,
             "messages": self._build_messages(cleaned),
             "stream": True,
+            "keep_alive": "10m",
         }
 
         try:
-            response = requests.post(
+            with requests.post(
                 f"{self.base_url}/api/chat",
                 json=payload,
                 stream=True,
                 timeout=self.timeout,
-            )
+            ) as response:
+                if response.status_code != 200:
+                    raise BrainError(
+                        f"Ollama returned HTTP {response.status_code}: {response.text.strip()}"
+                    )
+
+                chunks: list[str] = []
+                # chunk_size=None reads network chunks immediately without 512-byte buffering.
+                for raw_line in response.iter_lines(chunk_size=None, decode_unicode=True):
+                    if not raw_line:
+                        continue
+                    event = json.loads(raw_line)
+                    if "error" in event:
+                        raise BrainError(f"Ollama error: {event['error']}")
+
+                    token = event.get("message", {}).get("content", "")
+                    if token:
+                        chunks.append(token)
+                        yield token
+
+                    if event.get("done"):
+                        break
+
+                full_reply = "".join(chunks)
+                self._record_turn(cleaned, full_reply)
         except requests.ConnectionError as exc:
             raise BrainError(
                 f"Cannot connect to Ollama at {self.base_url}. Make sure Ollama is running."
             ) from exc
         except requests.RequestException as exc:
             raise BrainError(f"Request to Ollama failed: {exc}") from exc
-
-        if response.status_code != 200:
-            raise BrainError(
-                f"Ollama returned HTTP {response.status_code}: {response.text.strip()}"
-            )
-
-        chunks: list[str] = []
-        for raw_line in response.iter_lines(decode_unicode=True):
-            if not raw_line:
-                continue
-            event = json.loads(raw_line)
-            if "error" in event:
-                raise BrainError(f"Ollama error: {event['error']}")
-
-            token = event.get("message", {}).get("content", "")
-            if token:
-                chunks.append(token)
-                yield token
-
-            if event.get("done"):
-                break
-
-        full_reply = "".join(chunks)
-        self._record_turn(cleaned, full_reply)
 
     def chat(self, user_message: str) -> str:
         """Convenience helper that collects the streamed reply into one string."""

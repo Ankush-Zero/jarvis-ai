@@ -17,6 +17,7 @@ class TestJarvisBrain(unittest.TestCase):
             json.dumps({"message": {"content": " there!"}, "done": True}),
         ]
         mock_resp = MagicMock()
+        mock_resp.__enter__.return_value = mock_resp
         mock_resp.status_code = 200
         mock_resp.iter_lines.return_value = fake_lines
 
@@ -48,6 +49,18 @@ class TestJarvisBrain(unittest.TestCase):
                 {"role": "assistant", "content": "a2"},
             ],
         )
+
+    def test_warm_up_sends_empty_messages_preload(self) -> None:
+        brain = JarvisBrain(model="qwen2.5:3b")
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+
+        with patch("jarvis.brain.requests.post", return_value=mock_resp) as mock_post:
+            brain.warm_up()
+
+        sent_payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual(sent_payload["model"], "qwen2.5:3b")
+        self.assertEqual(sent_payload["messages"], [])
 
     def test_connection_error_raises_brain_error(self) -> None:
         brain = JarvisBrain()
