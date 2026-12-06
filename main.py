@@ -43,7 +43,7 @@ def handle_turn(
         print("\n")
 
         if voice_enabled and speaker is not None and reply_chunks:
-            speaker.speak("".join(reply_chunks))
+            speaker.speak("".join(reply_chunks), rate=brain.last_mood.speech_rate)
     except BrainError as err:
         print(f"\n[Error] {err}\n")
 
@@ -192,9 +192,9 @@ def main() -> None:
     print(
         f"Ready! Voice output: {'ON' if voice_enabled else 'OFF'} | "
         f"Mic input: {'READY' if listener else 'UNAVAILABLE'}\n"
-        "Tips: Type a message, press Enter to speak once, '/wake' for 'Hey Jarvis' mode, "
-        "'/talk' for continuous voice, '/voice' mute/unmute, '/reset', '/exit'.\n"
-        "      (Or run 'python main.py --web' for the browser dashboard.)\n"
+        "Tips: Type a message, press Enter to speak once, '/wake' for 'Hey Jarvis' mode,\n"
+        "      '/talk' continuous voice, '/remember <fact>', '/memories', '/forget <id>',\n"
+        "      '/voice' mute/unmute, '/reset', '/exit'. (Or 'python main.py --web' for Web UI.)\n"
     )
 
     while True:
@@ -226,6 +226,17 @@ def main() -> None:
         if cmd == "/reset":
             brain.reset()
             print("Jarvis: Memory cleared.\n")
+            continue
+        if cmd == "/memories":
+            print(f"Jarvis Memories:\n{brain.memory.list_memories()}\n")
+            continue
+        if cmd.startswith("/remember"):
+            fact = user_input[len("/remember") :].strip()
+            print(f"Jarvis: {brain.memory.remember(fact)}\n")
+            continue
+        if cmd.startswith("/forget"):
+            target = user_input[len("/forget") :].strip()
+            print(f"Jarvis: {brain.memory.forget(target)}\n")
             continue
         if cmd == "/voice":
             if speaker is None:

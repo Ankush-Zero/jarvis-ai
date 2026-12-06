@@ -232,12 +232,26 @@
       <pre id="notes-box">Loading notes...</pre>
     </div>
 
+    <div class="card">
+      <h2>Long-Term Memory</h2>
+      <pre id="memories-box">Loading memories...</pre>
+    </div>
+
+    <div class="card">
+      <h2>Workspace Files</h2>
+      <pre id="workspace-box">Loading workspace...</pre>
+    </div>
+
+    <button onclick="rememberQuick()">+ Remember Something</button>
     <button onclick="resetMemory()">Clear Conversation Memory</button>
   </aside>
 
   <main>
     <header>
-      <div id="model-badge" class="pill">Model: loading...</div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <div id="model-badge" class="pill">Model: loading...</div>
+        <div id="mood-badge" class="pill" style="color: var(--accent);">Mood: neutral</div>
+      </div>
       <label class="toggle">
         <input type="checkbox" id="speak-toggle" checked />
         Speak replies
@@ -293,6 +307,8 @@
           data.ollama_running ? `Model: ${data.model} (Online)` : "Ollama Offline";
         document.getElementById("sys-status").textContent = data.system_status;
         document.getElementById("notes-box").textContent = data.notes;
+        document.getElementById("memories-box").textContent = data.memories || "No saved memories yet.";
+        document.getElementById("workspace-box").textContent = data.workspace_files || "workspace/ is empty.";
         micBtn.disabled = !data.voice_input_available;
         if (!data.voice_output_available) {
           speakToggle.checked = false;
@@ -343,6 +359,8 @@
             replyText += evt.content;
             replyDiv.textContent = replyText;
             chatLog.scrollTop = chatLog.scrollHeight;
+          } else if (evt.type === "mood") {
+            document.getElementById("mood-badge").textContent = `Mood: ${evt.mood}`;
           } else if (evt.type === "error") {
             replyDiv.textContent = `Error: ${evt.message}`;
           } else if (evt.type === "done" && !replyText && replyDiv.textContent === "...") {
@@ -398,6 +416,19 @@
         micBtn.disabled = false;
         setState("Online & Ready", false);
       }
+    }
+
+    async function rememberQuick() {
+      const fact = window.prompt("What should Jarvis permanently remember?");
+      if (!fact || !fact.trim()) return;
+      const res = await fetch("/api/remember", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fact }),
+      });
+      const data = await res.json();
+      appendMessage("action", data.message);
+      refreshStatus();
     }
 
     async function resetMemory() {

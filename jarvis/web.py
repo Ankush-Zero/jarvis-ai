@@ -15,6 +15,7 @@ from jarvis.brain import BrainError, JarvisBrain
 from jarvis.tools import get_system_status, read_notes
 from jarvis.voice_in import VoiceInput, VoiceInputError
 from jarvis.voice_out import VoiceOutput, VoiceOutputError
+from jarvis.workspace_tools import list_workspace_files
 
 try:
     from fastapi import FastAPI
@@ -41,11 +42,17 @@ class ChatRequest(BaseModel):  # type: ignore[valid-type,misc]
     speak: bool = False
 
 
+class RememberRequest(BaseModel):  # type: ignore[valid-type,misc]
+    """Payload for POST /api/remember."""
+
+    fact: str
+
+
 class _SpeechWorker:
     """Runs pyttsx3 on one dedicated thread with Windows COM initialized."""
 
     def __init__(self) -> None:
-        self._queue: queue.Queue[str] = queue.Queue()
+        self._queue: queue.Queue[tuple[str, int | None]] = queue.Queue()
         self.available = False
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -77,17 +84,17 @@ class _SpeechWorker:
             return
 
         while True:
-            text = self._queue.get()
+            text, rate = self._queue.get()
             try:
-                speaker.speak(text)
+                speaker.speak(text, rate=rate)
             except Exception:
                 pass
             finally:
                 self._queue.task_done()
 
-    def speak_async(self, text: str) -> None:
+    def speak_async(self, text: str, rate: int | None = None) -> None:
         if self.available and text.strip():
-            self._queue.put(text)
+            self._queue.put((text, rate))
 
 
 def create_app(
@@ -129,6 +136,8 @@ def create_app(
             "voice_output_available": bool(getattr(app_speaker, "available", False)),
             "voice_input_available": app_listener is not None,
             "notes": read_notes(),
+            "memories": app_brain.memory.list_memories(),
+            "workspace_files": list_workspace_files(),
         }
 
     @app.post("/api/chat")
@@ -156,8 +165,13 @@ def create_app(
                     yield json.dumps({"type": "action", **act}) + "\n"
 
                 full_reply = "".join(reply_parts)
+                mood = getattr(app_brain, "last_mood", None)
+                mood_name = getattr(mood, "mood", "neutral")
+                speech_rate = getattr(mood, "speech_rate", None)
+                yield json.dumps({"type": "mood", "mood": mood_name}) + "\n"
+
                 if payload.speak and full_reply:
-                    app_speaker.speak_async(full_reply)
+                    app_speaker.speak_async(full_reply, rate=speech_rate)
 
                 yield json.dumps({"type": "done"}) + "\n"
             except (BrainError, Exception) as exc:
@@ -177,6 +191,10 @@ def create_app(
             return JSONResponse({"transcript": transcript})
         except VoiceInputError as exc:
             return JSONResponse({"error": str(exc)}, status_code=500)
+
+    @app.post("/api/remember")
+    def remember(payload: RememberRequest) -> dict[str, str]:
+        return {"message": app_brain.memory.remember(payload.fact)}
 
     @app.post("/api/reset")
     def reset() -> dict[str, bool]:

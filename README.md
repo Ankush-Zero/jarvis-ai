@@ -16,7 +16,11 @@ An offline-first personal AI assistant for Windows built in Python with **Ollama
   - Inspect disk, RAM, and battery health (`get_system_status`)
   - Control speaker volume (`set_volume`: up, down, mute)
   - Save & read persistent personal notes (`save_note`, `read_notes` in `data/notes.txt`)
-- **Web UI Dashboard:** Futuristic browser interface with live streaming, inline action logs, mic input, PC telemetry, and quick actions.
+- **Emotional Intelligence & Adaptive Voice:** Detects user mood (`excited`, `frustrated`, `sad`, `anxious`, `tired`, `curious`) to respond empathetically and adapt TTS speaking rate.
+- **Persistent Long-Term Memory:** Save personal facts and preferences across restarts via `/remember <fact>`, `/memories`, `/forget <id>`, or natural chat (`remember_fact`).
+- **Sandboxed Coding (`workspace/`):** Lets Jarvis write, read, list, and run Python scripts strictly inside `workspace/`—keeping core `jarvis/` code protected.
+- **Document Tools (Word, PowerPoint, PDF):** Create & edit `.docx`, build `.pptx` slide decks, and create or read `.pdf` files inside `workspace/`.
+- **Web UI Dashboard:** Futuristic browser interface with live streaming, mood badge, inline action logs, mic input, PC telemetry, memories, and quick actions.
 - **One-Click Launchers:** Double-click `start_jarvis_web.bat` or `start_jarvis_cli.bat` on Windows.
 
 ## Architecture
@@ -36,13 +40,17 @@ An offline-first personal AI assistant for Windows built in Python with **Ollama
 ```text
 jarvis-ai/
 ├── jarvis/
-│   ├── brain.py          # Ollama streaming client, memory, and tool-call loop
+│   ├── brain.py          # Ollama streaming client, memory, mood context, and tool-call loop
 │   ├── config.py         # Model, mic, and prompt configuration
+│   ├── doc_tools.py      # Create/edit Word (.docx), PowerPoint (.pptx), and PDF (.pdf)
+│   ├── emotion.py        # Lightweight mood/tone detector & speech-rate profiles
+│   ├── memory.py         # Persistent JSON long-term memory (data/memory.json)
 │   ├── tools.py          # Safe Windows system actions and JSON tool schemas
 │   ├── voice_in.py       # Mic recording (RMS silence detection) + faster-whisper
 │   ├── voice_out.py      # Markdown cleanup + pyttsx3 TTS wrapper
 │   ├── wake_word.py      # Energy-gated "Hey Jarvis" wake-word listener
 │   ├── web.py            # FastAPI server + NDJSON streaming API
+│   ├── workspace_tools.py# Sandboxed coding tools strictly inside workspace/
 │   └── static/index.html # Web HUD dashboard
 ├── tests/                # Unit tests for every module
 ├── main.py               # CLI & --web entry point
@@ -86,6 +94,7 @@ Inside terminal mode:
 - Press **`Enter`** on a blank line to speak once
 - Type **`/wake`** for hands-free **"Hey Jarvis"** mode
 - Type **`/talk`** for continuous voice conversation
+- Type **`/remember <fact>`**, **`/memories`**, or **`/forget <number>`** for persistent memory
 - Type **`/voice`** to toggle spoken replies, **`/reset`** to clear memory, **`/exit`** to quit
 
 ## Running Tests

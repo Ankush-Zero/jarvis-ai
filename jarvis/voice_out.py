@@ -34,14 +34,16 @@ class VoiceOutput:
             raise VoiceOutputError(
                 "pyttsx3 is not installed. Run: .\\venv\\Scripts\\pip install -r requirements.txt"
             )
+        self.default_rate = rate
         self.engine = pyttsx3.init()
         self.engine.setProperty("rate", rate)
         self.engine.setProperty("volume", volume)
 
-    def speak(self, text: str) -> None:
+    def speak(self, text: str, rate: int | None = None) -> None:
         """Speak the given text aloud after cleaning Markdown formatting."""
         spoken = clean_text_for_speech(text)
         if not spoken:
             return
+        self.engine.setProperty("rate", rate if rate is not None else self.default_rate)
         self.engine.say(spoken)
         self.engine.runAndWait()

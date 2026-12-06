@@ -1,17 +1,26 @@
 """Unit tests for jarvis.brain (mocked so they run offline without Ollama)."""
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import requests
 
 from jarvis.brain import BrainError, JarvisBrain
+from jarvis.memory import PersistentMemory
 
 
 class TestJarvisBrain(unittest.TestCase):
+    def _make_brain(self, **kwargs) -> JarvisBrain:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        kwargs.setdefault("memory", PersistentMemory(path=Path(tmp.name) / "mem.json"))
+        return JarvisBrain(**kwargs)
+
     def test_chat_stream_assembles_reply_and_updates_history(self) -> None:
-        brain = JarvisBrain(model="qwen2.5:3b", max_history=4)
+        brain = self._make_brain(model="qwen2.5:3b", max_history=4)
         fake_lines = [
             json.dumps({"message": {"content": "Hello"}, "done": False}),
             json.dumps({"message": {"content": " there!"}, "done": True}),
@@ -88,7 +97,7 @@ class TestJarvisBrain(unittest.TestCase):
         ]
 
         recorded_actions: list[tuple[str, dict, str]] = []
-        brain = JarvisBrain(
+        brain = self._make_brain(
             tool_executor=lambda name, args: f"ran {name}:{args['app_name']}",
         )
 

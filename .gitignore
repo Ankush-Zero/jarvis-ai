@@ -9,8 +9,9 @@ __pycache__/
 .env
 .env.local
 
-# Local user data & notes created by Jarvis
+# Local user data, notes, memory, and sandboxed generated files
 data/
+workspace/
 logs/
 *.wav
 *.mp3

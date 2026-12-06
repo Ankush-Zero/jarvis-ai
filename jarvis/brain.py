@@ -13,6 +13,8 @@ from jarvis.config import (
     OLLAMA_BASE_URL,
     SYSTEM_PROMPT,
 )
+from jarvis.emotion import MoodProfile, detect_emotion
+from jarvis.memory import PersistentMemory
 from jarvis.tools import TOOL_DEFINITIONS, execute_tool
 
 ToolCallback = Callable[[str, dict[str, Any], str], None]
@@ -34,6 +36,7 @@ class JarvisBrain:
         timeout: int = 120,
         tools: list[dict[str, Any]] | None = None,
         tool_executor: Callable[[str, dict[str, Any]], str] = execute_tool,
+        memory: PersistentMemory | None = None,
     ) -> None:
         self.model = model
         self.base_url = base_url.rstrip("/")
@@ -42,6 +45,8 @@ class JarvisBrain:
         self.timeout = timeout
         self.tools = TOOL_DEFINITIONS if tools is None else tools
         self.tool_executor = tool_executor
+        self.memory = memory or PersistentMemory()
+        self.last_mood: MoodProfile = detect_emotion("")
         self.history: list[dict[str, Any]] = []
 
     def reset(self) -> None:
@@ -60,10 +65,19 @@ class JarvisBrain:
             return False, []
 
     def _build_messages(self, user_message: str) -> list[dict[str, Any]]:
-        """Combine system instructions, recent memory, and the new user prompt."""
+        """Combine system instructions, persistent memory, mood context, and history."""
+        self.last_mood = detect_emotion(user_message)
+        system_parts = [self.system_prompt]
+        memory_block = self.memory.format_for_prompt()
+        if memory_block:
+            system_parts.append(memory_block)
+        system_parts.append(
+            f"[Detected user emotional tone: {self.last_mood.mood}. {self.last_mood.tone_hint}]"
+        )
+
         recent = self.history[-self.max_history :] if self.max_history > 0 else []
         return [
-            {"role": "system", "content": self.system_prompt},
+            {"role": "system", "content": "\n\n".join(system_parts)},
             *recent,
             {"role": "user", "content": user_message},
         ]

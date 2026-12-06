@@ -1,6 +1,7 @@
 """Unit tests for jarvis.web (FastAPI dashboard)."""
 
 import json
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock
 
@@ -19,6 +20,9 @@ class TestWebDashboard(unittest.TestCase):
         mock_brain.model = "qwen2.5:3b"
         mock_brain.check_status.return_value = (True, ["qwen2.5:3b"])
         mock_brain.chat_stream.return_value = iter(["Hello ", "Ankush!"])
+        mock_brain.last_mood = SimpleNamespace(mood="excited", speech_rate=192)
+        mock_brain.memory.list_memories.return_value = "1. Likes Python"
+        mock_brain.memory.remember.return_value = "Remembered: Likes Python"
 
         mock_speaker = MagicMock()
         mock_speaker.available = True
@@ -49,7 +53,7 @@ class TestWebDashboard(unittest.TestCase):
         events = [json.loads(line) for line in res.text.strip().splitlines()]
         tokens = "".join(e["content"] for e in events if e["type"] == "token")
         self.assertEqual(tokens, "Hello Ankush!")
-        mock_speaker.speak_async.assert_called_once_with("Hello Ankush!")
+        mock_speaker.speak_async.assert_called_once_with("Hello Ankush!", rate=192)
 
     def test_listen_and_reset_endpoints(self) -> None:
         client, mock_brain, _ = self._build_client()
@@ -60,6 +64,10 @@ class TestWebDashboard(unittest.TestCase):
         reset_res = client.post("/api/reset")
         self.assertEqual(reset_res.status_code, 200)
         mock_brain.reset.assert_called_once()
+
+        rem_res = client.post("/api/remember", json={"fact": "Likes Python"})
+        self.assertEqual(rem_res.status_code, 200)
+        self.assertEqual(rem_res.json()["message"], "Remembered: Likes Python")
 
 
 if __name__ == "__main__":

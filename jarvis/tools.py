@@ -12,7 +12,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from jarvis.doc_tools import DOC_TOOL_DEFINITIONS, DOC_TOOL_REGISTRY
+from jarvis.memory import PersistentMemory
+from jarvis.workspace_tools import WORKSPACE_TOOL_DEFINITIONS, WORKSPACE_TOOL_REGISTRY
+
 NOTES_PATH = Path("data") / "notes.txt"
+_MEMORY = PersistentMemory()
 
 APP_COMMANDS: dict[str, str] = {
     "notepad": "notepad.exe",
@@ -197,6 +202,16 @@ def read_notes(notes_path: Path = NOTES_PATH) -> str:
     return "Your latest notes:\n" + "\n".join(lines)
 
 
+def remember_fact(fact: str, memory: PersistentMemory = _MEMORY) -> str:
+    """Save a long-term fact or user preference so Jarvis remembers it across restarts."""
+    return memory.remember(fact)
+
+
+def list_memories(memory: PersistentMemory = _MEMORY) -> str:
+    """List all facts Jarvis currently remembers about the user."""
+    return memory.list_memories()
+
+
 TOOL_REGISTRY: dict[str, Callable[..., str]] = {
     "get_current_datetime": get_current_datetime,
     "open_application": open_application,
@@ -205,6 +220,10 @@ TOOL_REGISTRY: dict[str, Callable[..., str]] = {
     "set_volume": set_volume,
     "save_note": save_note,
     "read_notes": read_notes,
+    "remember_fact": remember_fact,
+    "list_memories": list_memories,
+    **WORKSPACE_TOOL_REGISTRY,
+    **DOC_TOOL_REGISTRY,
 }
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -301,6 +320,33 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember_fact",
+            "description": "Remember an important personal fact, preference, or instruction permanently across chats.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "fact": {
+                        "type": "string",
+                        "description": "The fact or preference to remember, e.g. 'Ankush prefers Python'.",
+                    }
+                },
+                "required": ["fact"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_memories",
+            "description": "List all long-term facts Jarvis currently remembers about the user.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    *WORKSPACE_TOOL_DEFINITIONS,
+    *DOC_TOOL_DEFINITIONS,
 ]
 
 
