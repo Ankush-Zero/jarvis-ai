@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from jarvis.doc_tools import DOC_TOOL_DEFINITIONS, DOC_TOOL_REGISTRY
 from jarvis.memory import PersistentMemory
+from jarvis.pc_nav import PC_NAV_TOOL_DEFINITIONS, PC_NAV_TOOL_REGISTRY
 from jarvis.workspace_tools import WORKSPACE_TOOL_DEFINITIONS, WORKSPACE_TOOL_REGISTRY
 
 NOTES_PATH = Path("data") / "notes.txt"
@@ -222,6 +223,7 @@ TOOL_REGISTRY: dict[str, Callable[..., str]] = {
     "read_notes": read_notes,
     "remember_fact": remember_fact,
     "list_memories": list_memories,
+    **PC_NAV_TOOL_REGISTRY,
     **WORKSPACE_TOOL_REGISTRY,
     **DOC_TOOL_REGISTRY,
 }
@@ -345,6 +347,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },
+    *PC_NAV_TOOL_DEFINITIONS,
     *WORKSPACE_TOOL_DEFINITIONS,
     *DOC_TOOL_DEFINITIONS,
 ]

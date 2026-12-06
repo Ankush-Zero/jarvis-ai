@@ -71,7 +71,7 @@ class TestWorkspaceAndDocTools(unittest.TestCase):
             ppt_res = create_powerpoint(
                 "deck",
                 "AI Intro",
-                [{"heading": "What is AI?", "bullets": ["Local LLMs", "Voice bots"]}],
+                "# What is AI?\n- Local LLMs\n- Voice bots",
                 ws,
             )
             if Presentation is None:

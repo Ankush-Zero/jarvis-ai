@@ -19,6 +19,7 @@ An offline-first personal AI assistant for Windows built in Python with **Ollama
 - **Emotional Intelligence & Adaptive Voice:** Detects user mood (`excited`, `frustrated`, `sad`, `anxious`, `tired`, `curious`) to respond empathetically and adapt TTS speaking rate.
 - **Persistent Long-Term Memory:** Save personal facts and preferences across restarts via `/remember <fact>`, `/memories`, `/forget <id>`, or natural chat (`remember_fact`).
 - **Sandboxed Coding (`workspace/`):** Lets Jarvis write, read, list, and run Python scripts strictly inside `workspace/`—keeping core `jarvis/` code protected.
+- **Laptop Navigation & Smart Search:** Find/open folders and files across Documents, Desktop, Downloads, Pictures, Music, or Videos (`find_on_pc`, `open_user_path`), and search YouTube directly (`search_youtube`).
 - **Document Tools (Word, PowerPoint, PDF):** Create & edit `.docx`, build `.pptx` slide decks, and create or read `.pdf` files inside `workspace/`.
 - **Web UI Dashboard:** Futuristic browser interface with live streaming, mood badge, inline action logs, mic input, PC telemetry, memories, and quick actions.
 - **One-Click Launchers:** Double-click `start_jarvis_web.bat` or `start_jarvis_cli.bat` on Windows.
@@ -45,6 +46,7 @@ jarvis-ai/
 │   ├── doc_tools.py      # Create/edit Word (.docx), PowerPoint (.pptx), and PDF (.pdf)
 │   ├── emotion.py        # Lightweight mood/tone detector & speech-rate profiles
 │   ├── memory.py         # Persistent JSON long-term memory (data/memory.json)
+│   ├── pc_nav.py         # Laptop folder/file finder, safe path opener, YouTube search
 │   ├── tools.py          # Safe Windows system actions and JSON tool schemas
 │   ├── voice_in.py       # Mic recording (RMS silence detection) + faster-whisper
 │   ├── voice_out.py      # Markdown cleanup + pyttsx3 TTS wrapper
