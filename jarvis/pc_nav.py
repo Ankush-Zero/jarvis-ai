@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import os
+import re
 import urllib.parse
 import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv", "AppData"}
+_NOISE_WORDS = {"folder", "file", "files", "document", "doc", "docx", "ppt", "pptx", "pdf"}
 
 
 def _get_search_roots(location: str = "all", home_dir: Path | None = None) -> list[Path]:
     """Return user directories to search based on a friendly location name."""
     home = home_dir or Path.home()
+    workspace = Path("workspace")
     folder_map = {
         "documents": home / "Documents",
         "docs": home / "Documents",
@@ -22,6 +25,7 @@ def _get_search_roots(location: str = "all", home_dir: Path | None = None) -> li
         "pictures": home / "Pictures",
         "music": home / "Music",
         "videos": home / "Videos",
+        "workspace": workspace,
         "home": home,
     }
     key = location.strip().lower()
@@ -29,6 +33,7 @@ def _get_search_roots(location: str = "all", home_dir: Path | None = None) -> li
         return [folder_map[key]] if folder_map[key].exists() else []
 
     roots = [
+        workspace,
         home / "Desktop",
         home / "Documents",
         home / "Downloads",
@@ -39,15 +44,28 @@ def _get_search_roots(location: str = "all", home_dir: Path | None = None) -> li
     return [r for r in roots if r.exists()]
 
 
+def _query_tokens(query: str) -> list[str]:
+    """Split a query into meaningful lowercase search tokens."""
+    tokens = [t for t in re.split(r"[\s_.\-/]+", query.strip().lower()) if t]
+    meaningful = [t for t in tokens if t not in _NOISE_WORDS]
+    return meaningful or tokens
+
+
+def _matches_query(name: str, tokens: list[str]) -> bool:
+    """Return True if all search tokens appear in the normalized file or folder name."""
+    normalized = re.sub(r"[_.\-]+", " ", name.lower())
+    return all(tok in normalized for tok in tokens)
+
+
 def find_on_pc(
     query: str,
     location: str = "all",
     open_first: bool = False,
     home_dir: Path | None = None,
 ) -> str:
-    """Search for matching files or folders in Documents, Desktop, Downloads, etc."""
-    cleaned = query.strip().lower()
-    if not cleaned:
+    """Search for matching files or folders in workspace, Documents, Desktop, Downloads, etc."""
+    tokens = _query_tokens(query)
+    if not tokens:
         return "Please provide a folder or file name to search for."
 
     roots = _get_search_roots(location, home_dir=home_dir)
@@ -63,16 +81,16 @@ def find_on_pc(
             current_path = Path(current_root)
 
             for d_name in dirs:
-                if cleaned in d_name.lower():
-                    matches.append(current_path / d_name)
+                if _matches_query(d_name, tokens):
+                    matches.append((current_path / d_name).resolve())
                     if len(matches) >= max_matches:
                         break
             if len(matches) >= max_matches:
                 break
 
             for f_name in files:
-                if cleaned in f_name.lower():
-                    matches.append(current_path / f_name)
+                if _matches_query(f_name, tokens):
+                    matches.append((current_path / f_name).resolve())
                     if len(matches) >= max_matches:
                         break
             if len(matches) >= max_matches:

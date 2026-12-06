@@ -83,7 +83,9 @@ class JarvisBrain:
         ]
 
     def _record_turn(self, user_message: str, assistant_reply: str) -> None:
-        """Save both sides of the turn and trim old turns if needed."""
+        """Save both sides of a non-empty turn and trim old turns if needed."""
+        if not assistant_reply.strip():
+            return
         self.history.append({"role": "user", "content": user_message})
         self.history.append({"role": "assistant", "content": assistant_reply})
         if self.max_history > 0 and len(self.history) > self.max_history:
@@ -111,7 +113,9 @@ class JarvisBrain:
             )
 
     def _stream_once(
-        self, messages: list[dict[str, Any]]
+        self,
+        messages: list[dict[str, Any]],
+        include_tools: bool = True,
     ) -> Iterator[tuple[str, list[dict[str, Any]]]]:
         """Run one streaming /api/chat round, yielding (text_chunk, tool_calls)."""
         payload: dict[str, Any] = {
@@ -120,7 +124,7 @@ class JarvisBrain:
             "stream": True,
             "keep_alive": "10m",
         }
-        if self.tools:
+        if include_tools and self.tools:
             payload["tools"] = self.tools
 
         try:
@@ -215,6 +219,13 @@ class JarvisBrain:
                     on_tool_call(tool_name, args, result)
 
                 messages.append({"role": "tool", "content": result})
+
+        # Fallback: if the model returned zero tokens and zero tool calls, retry once without tools.
+        if not "".join(final_chunks).strip():
+            for token, _calls in self._stream_once(messages, include_tools=False):
+                if token:
+                    final_chunks.append(token)
+                    yield token
 
         self._record_turn(cleaned, "".join(final_chunks))
 

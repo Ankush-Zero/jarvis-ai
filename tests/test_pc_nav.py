@@ -20,6 +20,16 @@ class TestPcNavigation(unittest.TestCase):
             res = find_on_pc("College", location="documents", home_dir=home)
             self.assertIn("CollegeProject", res)
 
+    def test_find_on_pc_matches_underscored_file_with_filler_words(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            home = Path(tmp_dir)
+            docs = home / "Documents"
+            docs.mkdir(parents=True)
+            (docs / "nvidia_cuda.pptx").write_text("ppt", encoding="utf-8")
+
+            res = find_on_pc("nvidia cuda ppt", location="documents", home_dir=home)
+            self.assertIn("nvidia_cuda.pptx", res)
+
     def test_open_user_path_blocks_outside_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             home = Path(tmp_dir)

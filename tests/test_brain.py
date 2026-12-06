@@ -113,6 +113,28 @@ class TestJarvisBrain(unittest.TestCase):
         second_messages = mock_post.call_args_list[1].kwargs["json"]["messages"]
         self.assertEqual(second_messages[-1], {"role": "tool", "content": "ran open_application:notepad"})
 
+    def test_empty_response_retries_without_tools(self) -> None:
+        empty_resp = MagicMock()
+        empty_resp.__enter__.return_value = empty_resp
+        empty_resp.status_code = 200
+        empty_resp.iter_lines.return_value = [
+            json.dumps({"message": {"content": ""}, "done": True})
+        ]
+
+        fallback_resp = MagicMock()
+        fallback_resp.__enter__.return_value = fallback_resp
+        fallback_resp.status_code = 200
+        fallback_resp.iter_lines.return_value = [
+            json.dumps({"message": {"content": "Recovered reply!"}, "done": True})
+        ]
+
+        brain = self._make_brain()
+        with patch("jarvis.brain.requests.post", side_effect=[empty_resp, fallback_resp]) as mock_post:
+            reply = brain.chat("make a ppt")
+
+        self.assertEqual(reply, "Recovered reply!")
+        self.assertNotIn("tools", mock_post.call_args_list[1].kwargs["json"])
+
     def test_connection_error_raises_brain_error(self) -> None:
         brain = JarvisBrain()
         with patch(
