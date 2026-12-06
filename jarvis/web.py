@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import threading
+import webbrowser
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -185,8 +186,12 @@ def create_app(
     return app
 
 
-def run_web_server(host: str = "127.0.0.1", port: int = 8000) -> None:
-    """Start the Uvicorn server for the Jarvis Web Dashboard."""
+def run_web_server(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    open_browser: bool = True,
+) -> None:
+    """Start the Uvicorn server and optionally open the Web UI in the browser."""
     try:
         import uvicorn
     except ImportError as exc:
@@ -200,7 +205,14 @@ def run_web_server(host: str = "127.0.0.1", port: int = 8000) -> None:
         JarvisBrain().warm_up()
     except BrainError:
         pass
-    print(f"Starting Jarvis Web Dashboard at http://{host}:{port}")
+
+    url = f"http://{host}:{port}"
+    print(f"Starting Jarvis Web Dashboard at {url}")
+    if open_browser:
+        timer = threading.Timer(1.2, webbrowser.open, args=[url])
+        timer.daemon = True
+        timer.start()
+
     uvicorn.run(app, host=host, port=port)
 
 
