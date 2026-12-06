@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
+import os
 import queue
 import threading
 from pathlib import Path
@@ -31,8 +33,15 @@ class WebUIError(RuntimeError):
     """Raised when the Web UI server cannot start due to missing packages."""
 
 
+class ChatRequest(BaseModel):  # type: ignore[valid-type,misc]
+    """Payload for POST /api/chat (defined at module scope for FastAPI annotations)."""
+
+    message: str
+    speak: bool = False
+
+
 class _SpeechWorker:
-    """Runs pyttsx3 on one dedicated thread so Windows SAPI5 COM stays valid."""
+    """Runs pyttsx3 on one dedicated thread with Windows COM initialized."""
 
     def __init__(self) -> None:
         self._queue: queue.Queue[str] = queue.Queue()
@@ -40,19 +49,30 @@ class _SpeechWorker:
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
-        self._ready.wait(timeout=2.0)
+        self._ready.wait(timeout=4.0)
 
     def _run(self) -> None:
+        com_initialized = False
+        if os.name == "nt" and hasattr(ctypes, "windll"):
+            try:
+                ctypes.windll.ole32.CoInitialize(None)
+                com_initialized = True
+            except Exception:
+                pass
+
         try:
             speaker: VoiceOutput | None = VoiceOutput()
             self.available = True
-        except VoiceOutputError:
+        except Exception as exc:
+            print(f"[Note] Web voice output unavailable: {exc}")
             speaker = None
             self.available = False
         finally:
             self._ready.set()
 
         if speaker is None:
+            if com_initialized:
+                ctypes.windll.ole32.CoUninitialize()
             return
 
         while True:
@@ -91,10 +111,6 @@ def create_app(
 
     app_speaker = speech_worker if speech_worker is not None else _SpeechWorker()
     app = FastAPI(title="Jarvis AI Dashboard")
-
-    class ChatRequest(BaseModel):  # type: ignore[valid-type,misc]
-        message: str
-        speak: bool = False
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
@@ -143,7 +159,7 @@ def create_app(
                     app_speaker.speak_async(full_reply)
 
                 yield json.dumps({"type": "done"}) + "\n"
-            except BrainError as exc:
+            except (BrainError, Exception) as exc:
                 yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
 
         return StreamingResponse(event_stream(), media_type="application/x-ndjson")
@@ -179,6 +195,11 @@ def run_web_server(host: str = "127.0.0.1", port: int = 8000) -> None:
         ) from exc
 
     app = create_app()
+    print("Warming up Ollama model (if running)...", flush=True)
+    try:
+        JarvisBrain().warm_up()
+    except BrainError:
+        pass
     print(f"Starting Jarvis Web Dashboard at http://{host}:{port}")
     uvicorn.run(app, host=host, port=port)
 

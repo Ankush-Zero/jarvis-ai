@@ -245,7 +245,7 @@
     </header>
 
     <div id="chat-log">
-      <div class="msg jarvis">Good evening, Ankush. Jarvis systems online — type or click Mic to begin.</div>
+      <div class="msg jarvis" id="welcome-msg">Jarvis systems online — type or click Mic to begin.</div>
     </div>
 
     <form class="composer" onsubmit="handleSubmit(event)">
@@ -263,6 +263,13 @@
     const speakToggle = document.getElementById("speak-toggle");
     const orb = document.getElementById("orb");
     const orbState = document.getElementById("orb-state");
+
+    (function setGreeting() {
+      const hour = new Date().getHours();
+      const part = hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
+      document.getElementById("welcome-msg").textContent =
+        `Good ${part}, Ankush. Jarvis systems online — type or click Mic to begin.`;
+    })();
 
     function setState(label, active) {
       orbState.textContent = label;
@@ -313,34 +320,46 @@
           body: JSON.stringify({ message: trimmed, speak: speakToggle.checked }),
         });
 
+        if (!res.ok) {
+          const errText = await res.text();
+          replyDiv.textContent = `Server error (HTTP ${res.status}): ${errText}`;
+          return;
+        }
+
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
         let replyText = "";
 
+        const handleLine = (line) => {
+          if (!line.trim()) return;
+          const evt = JSON.parse(line);
+          if (evt.type === "action") {
+            const actDiv = document.createElement("div");
+            actDiv.className = "msg action";
+            actDiv.textContent = `Action: ${evt.name} -> ${evt.result}`;
+            chatLog.insertBefore(actDiv, replyDiv);
+          } else if (evt.type === "token") {
+            replyText += evt.content;
+            replyDiv.textContent = replyText;
+            chatLog.scrollTop = chatLog.scrollHeight;
+          } else if (evt.type === "error") {
+            replyDiv.textContent = `Error: ${evt.message}`;
+          } else if (evt.type === "done" && !replyText && replyDiv.textContent === "...") {
+            replyDiv.textContent = "(No response returned.)";
+          }
+        };
+
         while (true) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done) {
+            if (buffer.trim()) handleLine(buffer);
+            break;
+          }
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split("\n");
           buffer = lines.pop();
-
-          for (const line of lines) {
-            if (!line.trim()) continue;
-            const evt = JSON.parse(line);
-            if (evt.type === "action") {
-              const actDiv = document.createElement("div");
-              actDiv.className = "msg action";
-              actDiv.textContent = `Action: ${evt.name} -> ${evt.result}`;
-              chatLog.insertBefore(actDiv, replyDiv);
-            } else if (evt.type === "token") {
-              replyText += evt.content;
-              replyDiv.textContent = replyText;
-              chatLog.scrollTop = chatLog.scrollHeight;
-            } else if (evt.type === "error") {
-              replyDiv.textContent = `Error: ${evt.message}`;
-            }
-          }
+          for (const line of lines) handleLine(line);
         }
       } catch (err) {
         replyDiv.textContent = `Connection error: ${err}`;
