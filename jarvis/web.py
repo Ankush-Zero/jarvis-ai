@@ -40,6 +40,7 @@ class ChatRequest(BaseModel):  # type: ignore[valid-type,misc]
 
     message: str
     speak: bool = False
+    request_id: str | None = None
 
 
 class RememberRequest(BaseModel):  # type: ignore[valid-type,misc]
@@ -70,6 +71,7 @@ class _SpeechWorker:
 
         try:
             speaker: VoiceOutput | None = VoiceOutput()
+            self._speaker = speaker
             self.available = True
         except Exception as exc:
             print(f"[Note] Web voice output unavailable: {exc}")
@@ -96,6 +98,21 @@ class _SpeechWorker:
         if self.available and text.strip():
             self._queue.put((text, rate))
 
+    def stop(self) -> None:
+        """Stop pending speech and interrupt the active utterance."""
+        while True:
+            try:
+                self._queue.get_nowait()
+                self._queue.task_done()
+            except queue.Empty:
+                break
+
+        if getattr(self, "_speaker", None) is not None:
+            try:
+                self._speaker.stop()
+            except Exception:
+                pass
+
 
 def create_app(
     brain: JarvisBrain | None = None,
@@ -119,6 +136,9 @@ def create_app(
 
     app_speaker = speech_worker if speech_worker is not None else _SpeechWorker()
     app = FastAPI(title="Jarvis AI Dashboard")
+    active_action_lock = threading.Lock()
+    active_request: dict[str, str | None] = {"id": None}
+    cancel_event = threading.Event()
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
@@ -142,6 +162,16 @@ def create_app(
 
     @app.post("/api/chat")
     def chat(payload: ChatRequest) -> StreamingResponse:
+        with active_action_lock:
+            if active_request["id"] is not None:
+                return StreamingResponse(
+                    iter([json.dumps({"type": "error", "message": "Another action is already running."}) + "\n"]),
+                    media_type="application/x-ndjson",
+                )
+            request_id = payload.request_id or os.urandom(8).hex()
+            active_request["id"] = request_id
+            cancel_event.clear()
+
         def event_stream() -> Iterator[str]:
             actions: list[dict[str, Any]] = []
             reply_parts: list[str] = []
@@ -153,7 +183,10 @@ def create_app(
                 for token in app_brain.chat_stream(
                     payload.message,
                     on_tool_call=record_action,
+                    cancel_event=cancel_event,
                 ):
+                    if cancel_event.is_set():
+                        break
                     while actions:
                         act = actions.pop(0)
                         yield json.dumps({"type": "action", **act}) + "\n"
@@ -176,8 +209,22 @@ def create_app(
                 yield json.dumps({"type": "done"}) + "\n"
             except (BrainError, Exception) as exc:
                 yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
+            finally:
+                with active_action_lock:
+                    if active_request["id"] == request_id:
+                        active_request["id"] = None
+                cancel_event.clear()
 
         return StreamingResponse(event_stream(), media_type="application/x-ndjson")
+
+    @app.post("/api/stop")
+    def stop() -> dict[str, bool]:
+        """Cancel the active chat action and stop queued or current speech."""
+        cancel_event.set()
+        app_speaker.stop() if hasattr(app_speaker, "stop") else None
+        with active_action_lock:
+            active_request["id"] = None
+        return {"ok": True}
 
     @app.post("/api/listen")
     def listen() -> JSONResponse:
@@ -198,6 +245,7 @@ def create_app(
 
     @app.post("/api/reset")
     def reset() -> dict[str, bool]:
+        cancel_event.set()
         app_brain.reset()
         return {"ok": True}
 

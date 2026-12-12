@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jarvis.doc_tools import DOC_TOOL_DEFINITIONS, DOC_TOOL_REGISTRY
+from jarvis.git_tools import GIT_TOOL_DEFINITIONS, GIT_TOOL_REGISTRY
 from jarvis.memory import PersistentMemory
 from jarvis.pc_nav import PC_NAV_TOOL_DEFINITIONS, PC_NAV_TOOL_REGISTRY
 from jarvis.workspace_tools import WORKSPACE_TOOL_DEFINITIONS, WORKSPACE_TOOL_REGISTRY
@@ -226,6 +227,7 @@ TOOL_REGISTRY: dict[str, Callable[..., str]] = {
     **PC_NAV_TOOL_REGISTRY,
     **WORKSPACE_TOOL_REGISTRY,
     **DOC_TOOL_REGISTRY,
+    **GIT_TOOL_REGISTRY,
 }
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -350,6 +352,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     *PC_NAV_TOOL_DEFINITIONS,
     *WORKSPACE_TOOL_DEFINITIONS,
     *DOC_TOOL_DEFINITIONS,
+    *GIT_TOOL_DEFINITIONS,
 ]
 
 

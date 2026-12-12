@@ -109,6 +109,13 @@
       font-weight: 600;
     }
     .btn-primary:hover { background: #0369a1; }
+    .btn-stop {
+      background: rgba(127, 29, 29, 0.75);
+      border-color: rgba(248, 113, 113, 0.8);
+      color: #fecaca;
+      font-weight: 600;
+    }
+    .btn-stop:hover { background: rgba(153, 27, 27, 0.9); }
 
     main {
       display: flex;
@@ -266,6 +273,7 @@
       <button type="button" id="mic-btn" onclick="listenFromMic()">Mic</button>
       <input id="prompt-input" type="text" placeholder="Ask Jarvis anything or run a system action..." autocomplete="off" />
       <button type="submit" id="send-btn" class="btn-primary">Send</button>
+      <button type="button" id="stop-btn" class="btn-stop" onclick="stopAction()" disabled>Stop</button>
     </form>
   </main>
 
@@ -274,9 +282,12 @@
     const promptInput = document.getElementById("prompt-input");
     const sendBtn = document.getElementById("send-btn");
     const micBtn = document.getElementById("mic-btn");
+    const stopBtn = document.getElementById("stop-btn");
     const speakToggle = document.getElementById("speak-toggle");
     const orb = document.getElementById("orb");
     const orbState = document.getElementById("orb-state");
+    let actionBusy = false;
+    let activeRequestId = null;
 
     (function setGreeting() {
       const hour = new Date().getHours();
@@ -323,17 +334,26 @@
     async function sendMessage(text) {
       const trimmed = text.trim();
       if (!trimmed) return;
+      if (actionBusy) return;
 
       appendMessage("user", trimmed);
       const replyDiv = appendMessage("jarvis", "...");
+      actionBusy = true;
+      activeRequestId = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
       sendBtn.disabled = true;
+      micBtn.disabled = true;
+      stopBtn.disabled = false;
       setState("Thinking...", true);
 
       try {
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: trimmed, speak: speakToggle.checked }),
+          body: JSON.stringify({
+            message: trimmed,
+            speak: speakToggle.checked,
+            request_id: activeRequestId,
+          }),
         });
 
         if (!res.ok) {
@@ -382,9 +402,12 @@
       } catch (err) {
         replyDiv.textContent = `Connection error: ${err}`;
       } finally {
+        actionBusy = false;
+        activeRequestId = null;
         sendBtn.disabled = false;
-        setState("Online & Ready", false);
+        stopBtn.disabled = true;
         refreshStatus();
+        setState("Online & Ready", false);
       }
     }
 
@@ -399,7 +422,19 @@
       sendMessage(text);
     }
 
+    async function stopAction() {
+      stopBtn.disabled = true;
+      try {
+        await fetch("/api/stop", { method: "POST" });
+        appendMessage("action", "Action stopped.");
+        setState("Stopped", false);
+      } catch (err) {
+        appendMessage("action", `Stop failed: ${err}`);
+      }
+    }
+
     async function listenFromMic() {
+      if (actionBusy) return;
       micBtn.disabled = true;
       setState("Listening...", true);
       try {

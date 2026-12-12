@@ -171,6 +171,7 @@ class JarvisBrain:
         user_message: str,
         on_tool_call: ToolCallback | None = None,
         max_tool_rounds: int = 3,
+        cancel_event: Any | None = None,
     ) -> Iterator[str]:
         """Send a message, execute any requested tools, and yield reply chunks."""
         cleaned = user_message.strip()
@@ -185,6 +186,8 @@ class JarvisBrain:
             tool_calls: list[dict[str, Any]] = []
 
             for token, calls in self._stream_once(messages):
+                if cancel_event is not None and cancel_event.is_set():
+                    return
                 if token:
                     round_text.append(token)
                     final_chunks.append(token)

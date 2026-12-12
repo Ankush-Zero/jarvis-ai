@@ -20,6 +20,7 @@ An offline-first personal AI assistant for Windows built in Python with **Ollama
 - **Persistent Long-Term Memory:** Save personal facts and preferences across restarts via `/remember <fact>`, `/memories`, `/forget <id>`, or natural chat (`remember_fact`).
 - **Sandboxed Coding (`workspace/`):** Lets Jarvis write, read, list, and run Python scripts strictly inside `workspace/`—keeping core `jarvis/` code protected.
 - **Laptop Navigation & Smart Search:** Find/open folders and files across Documents, Desktop, Downloads, Pictures, Music, or Videos (`find_on_pc`, `open_user_path`), and search YouTube directly (`search_youtube`).
+- **Git & GitHub Management:** Inspect status, diffs, history, branches, and open pull requests; safely switch branches, pull, commit, push, create PRs, or merge PRs with explicit confirmation.
 - **Document Tools (Word, PowerPoint, PDF):** Create & edit `.docx`, build `.pptx` slide decks, and create or read `.pdf` files inside `workspace/`.
 - **Web UI Dashboard:** Futuristic browser interface with live streaming, mood badge, inline action logs, mic input, PC telemetry, memories, and quick actions.
 - **One-Click Launchers:** Double-click `start_jarvis_web.bat` or `start_jarvis_cli.bat` on Windows.

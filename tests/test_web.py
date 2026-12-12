@@ -69,6 +69,13 @@ class TestWebDashboard(unittest.TestCase):
         self.assertEqual(rem_res.status_code, 200)
         self.assertEqual(rem_res.json()["message"], "Remembered: Likes Python")
 
+    def test_stop_endpoint_stops_speech(self) -> None:
+        client, _, mock_speaker = self._build_client()
+        res = client.post("/api/stop")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["ok"])
+        mock_speaker.stop.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
