@@ -26,6 +26,9 @@ class TestVoiceOutput(unittest.TestCase):
         mock_engine.say.assert_called_once_with("Yes sir!")
         mock_engine.runAndWait.assert_called_once()
 
+        tts.stop()
+        mock_engine.stop.assert_called_once()
+
     def test_missing_pyttsx3_raises_voice_output_error(self) -> None:
         with patch("jarvis.voice_out.pyttsx3", None):
             with self.assertRaises(VoiceOutputError):

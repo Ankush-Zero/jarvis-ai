@@ -56,8 +56,15 @@ class TestJarvisTools(unittest.TestCase):
     def test_set_volume_rejects_invalid_action(self) -> None:
         self.assertIn("Invalid volume action", set_volume("max_blast"))
 
-    def test_execute_tool_handles_unknown_tool(self) -> None:
+    def test_execute_tool_handles_unknown_tool_and_aliases(self) -> None:
         self.assertEqual(execute_tool("nonexistent", {}), "Unknown tool 'nonexistent'.")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            out = execute_tool("save_note", {"note": "Alias test", "notes_path": Path(tmp_dir) / "n.txt"})
+            self.assertIn("Saved note: Alias test", out)
+        with patch("jarvis.tools.os.startfile", create=True) as mock_start:
+            res = execute_tool("open_user_path", {"target": "documents"})
+            self.assertIn("Opened:", res)
+            mock_start.assert_called_once()
 
 
 if __name__ == "__main__":

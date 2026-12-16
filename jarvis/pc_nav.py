@@ -13,35 +13,60 @@ _SKIP_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv", "AppData"}
 _NOISE_WORDS = {"folder", "file", "files", "document", "doc", "docx", "ppt", "pptx", "pdf"}
 
 
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes", "on"}
+    return bool(value)
+
+
+def _dedupe_existing(paths: list[Path]) -> list[Path]:
+    seen: set[Path] = set()
+    result: list[Path] = []
+    for p in paths:
+        if not p.exists():
+            continue
+        resolved = p.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            result.append(p)
+    return result
+
+
 def _get_search_roots(location: str = "all", home_dir: Path | None = None) -> list[Path]:
     """Return user directories to search based on a friendly location name."""
     home = home_dir or Path.home()
+    onedrive = home / "OneDrive"
     workspace = Path("workspace")
-    folder_map = {
-        "documents": home / "Documents",
-        "docs": home / "Documents",
-        "downloads": home / "Downloads",
-        "desktop": home / "Desktop",
-        "pictures": home / "Pictures",
-        "music": home / "Music",
-        "videos": home / "Videos",
-        "workspace": workspace,
-        "home": home,
+    folder_map: dict[str, list[Path]] = {
+        "documents": [home / "Documents", onedrive / "Documents"],
+        "docs": [home / "Documents", onedrive / "Documents"],
+        "downloads": [home / "Downloads"],
+        "desktop": [home / "Desktop", onedrive / "Desktop"],
+        "pictures": [home / "Pictures", onedrive / "Pictures"],
+        "music": [home / "Music"],
+        "videos": [home / "Videos"],
+        "workspace": [workspace],
+        "home": [home],
     }
-    key = location.strip().lower()
+    key = (location or "all").strip().lower()
     if key in folder_map:
-        return [folder_map[key]] if folder_map[key].exists() else []
+        return _dedupe_existing(folder_map[key])
 
     roots = [
         workspace,
         home / "Desktop",
+        onedrive / "Desktop",
         home / "Documents",
+        onedrive / "Documents",
         home / "Downloads",
         home / "Pictures",
+        onedrive / "Pictures",
         home / "Music",
         home / "Videos",
     ]
-    return [r for r in roots if r.exists()]
+    return _dedupe_existing(roots)
 
 
 def _query_tokens(query: str) -> list[str]:
@@ -73,35 +98,52 @@ def find_on_pc(
         return f"Could not find location '{location}' on your PC."
 
     matches: list[Path] = []
+    seen: set[Path] = set()
+    max_collect = 40
     max_matches = 15
 
     for root in roots:
         for current_root, dirs, files in os.walk(root):
-            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".")]
+            dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith("."))
             current_path = Path(current_root)
 
             for d_name in dirs:
                 if _matches_query(d_name, tokens):
-                    matches.append((current_path / d_name).resolve())
-                    if len(matches) >= max_matches:
-                        break
-            if len(matches) >= max_matches:
+                    resolved = (current_path / d_name).resolve()
+                    if resolved not in seen:
+                        seen.add(resolved)
+                        matches.append(resolved)
+                        if len(matches) >= max_collect:
+                            break
+            if len(matches) >= max_collect:
                 break
 
-            for f_name in files:
+            for f_name in sorted(files):
                 if _matches_query(f_name, tokens):
-                    matches.append((current_path / f_name).resolve())
-                    if len(matches) >= max_matches:
-                        break
-            if len(matches) >= max_matches:
+                    resolved = (current_path / f_name).resolve()
+                    if resolved not in seen:
+                        seen.add(resolved)
+                        matches.append(resolved)
+                        if len(matches) >= max_collect:
+                            break
+            if len(matches) >= max_collect:
                 break
-        if len(matches) >= max_matches:
+        if len(matches) >= max_collect:
             break
 
     if not matches:
         return f"No files or folders matching '{query}' were found in {location}."
 
-    if open_first and hasattr(os, "startfile"):
+    joined_query = " ".join(tokens)
+    matches.sort(
+        key=lambda p: (
+            0 if re.sub(r"[_.\-]+", " ", p.stem.lower()) == joined_query else 1,
+            len(p.name),
+        )
+    )
+    matches = matches[:max_matches]
+
+    if _as_bool(open_first) and hasattr(os, "startfile"):
         try:
             os.startfile(str(matches[0]))  # type: ignore[attr-defined]
             return f"Opened: {matches[0]}"
@@ -114,7 +156,7 @@ def find_on_pc(
 
 def open_user_path(path: str, home_dir: Path | None = None) -> str:
     """Open a folder or file inside the user's home directory or workspace/."""
-    raw = path.strip()
+    raw = str(path or "").strip()
     if not raw:
         return "Please provide a folder or file path to open."
 
@@ -122,14 +164,38 @@ def open_user_path(path: str, home_dir: Path | None = None) -> str:
     ws = Path("workspace").resolve()
     shortcut_roots = {
         "documents": home / "Documents",
+        "docs": home / "Documents",
         "downloads": home / "Downloads",
         "desktop": home / "Desktop",
         "pictures": home / "Pictures",
         "music": home / "Music",
         "videos": home / "Videos",
         "workspace": ws,
+        "home": home,
     }
-    target = shortcut_roots.get(raw.lower(), Path(raw)).resolve()
+    lower = raw.lower()
+    if lower in shortcut_roots:
+        target = shortcut_roots[lower].resolve()
+    else:
+        candidate = Path(raw).expanduser() if raw.startswith("~") else Path(raw)
+        if candidate.is_absolute() or raw.startswith(("/", "\\")):
+            target = candidate.resolve()
+        else:
+            # Try CWD, workspace/, home/, and OneDrive/ for relative paths
+            rel_candidates = [
+                candidate,
+                ws / candidate,
+                home / candidate,
+                home / "OneDrive" / candidate,
+            ]
+            if len(candidate.parts) > 1 and candidate.parts[0].lower() == "workspace":
+                rel_candidates.insert(1, ws / Path(*candidate.parts[1:]))
+            target = candidate.resolve()
+            for opt in rel_candidates:
+                resolved_opt = opt.resolve()
+                if (resolved_opt.is_relative_to(home) or resolved_opt.is_relative_to(ws)) and resolved_opt.exists():
+                    target = resolved_opt
+                    break
 
     if not (target.is_relative_to(home) or target.is_relative_to(ws)):
         return "Access denied: Jarvis can only open folders/files inside your user directory or workspace/."
@@ -173,7 +239,7 @@ PC_NAV_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "query": {"type": "string", "description": "Folder or file name to search for."},
                     "location": {
                         "type": "string",
-                        "description": "Where to search: 'all', 'documents', 'desktop', 'downloads', 'pictures', 'music', or 'videos'.",
+                        "description": "Where to search: 'all', 'workspace', 'documents', 'desktop', 'downloads', 'pictures', 'music', or 'videos'.",
                     },
                     "open_first": {
                         "type": "boolean",

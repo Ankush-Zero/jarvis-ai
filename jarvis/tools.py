@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import inspect
 import os
 import shutil
 import subprocess
@@ -356,13 +357,35 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 ]
 
 
+_ARG_ALIASES: dict[str, tuple[str, ...]] = {
+    "filename": ("file_name", "file", "name", "path"),
+    "content": ("text", "body"),
+    "repository": ("repo", "repo_path"),
+    "query": ("search", "q"),
+    "path": ("target", "folder"),
+}
+
+
+def _normalize_tool_kwargs(func: Callable[..., str], raw_args: dict[str, Any]) -> dict[str, Any]:
+    """Map common LLM argument aliases to a tool's expected parameter names."""
+    params = inspect.signature(func).parameters
+    kwargs = dict(raw_args)
+    for canonical, aliases in _ARG_ALIASES.items():
+        if canonical in params and canonical not in kwargs:
+            for alias in aliases:
+                if alias in kwargs:
+                    kwargs[canonical] = kwargs.pop(alias)
+                    break
+    return kwargs
+
+
 def execute_tool(name: str, arguments: dict[str, Any] | None = None) -> str:
     """Safely execute a registered tool by name and return a text result."""
     func = TOOL_REGISTRY.get(name)
     if func is None:
         return f"Unknown tool '{name}'."
 
-    kwargs = arguments or {}
+    kwargs = _normalize_tool_kwargs(func, arguments or {})
     try:
         return str(func(**kwargs))
     except TypeError as exc:

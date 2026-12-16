@@ -36,6 +36,22 @@ class TestPcNavigation(unittest.TestCase):
             res = open_user_path("C:\\Windows\\System32", home_dir=home)
             self.assertIn("Access denied", res)
 
+    def test_open_user_path_resolves_relative_home_subpath_and_string_open_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            home = Path(tmp_dir)
+            docs = home / "Documents"
+            docs.mkdir(parents=True)
+            (docs / "plan.txt").write_text("hello", encoding="utf-8")
+
+            with patch("jarvis.pc_nav.os.startfile", create=True) as mock_start:
+                res = find_on_pc("plan", location="documents", open_first="false", home_dir=home)  # type: ignore[arg-type]
+                mock_start.assert_not_called()
+                self.assertIn("plan.txt", res)
+
+                open_res = open_user_path("Documents/plan.txt", home_dir=home)
+                mock_start.assert_called_once()
+                self.assertIn("Opened:", open_res)
+
     def test_search_youtube_builds_search_url(self) -> None:
         with patch("jarvis.pc_nav.webbrowser.open") as mock_open:
             res = search_youtube("Iron Man Jarvis")

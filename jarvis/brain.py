@@ -181,11 +181,12 @@ class JarvisBrain:
         messages = self._build_messages(cleaned)
         final_chunks: list[str] = []
 
-        for _ in range(max_tool_rounds + 1):
+        for round_idx in range(max_tool_rounds + 1):
             round_text: list[str] = []
             tool_calls: list[dict[str, Any]] = []
+            allow_tools = round_idx < max_tool_rounds
 
-            for token, calls in self._stream_once(messages):
+            for token, calls in self._stream_once(messages, include_tools=allow_tools):
                 if cancel_event is not None and cancel_event.is_set():
                     return
                 if token:
@@ -207,6 +208,8 @@ class JarvisBrain:
             )
 
             for call in tool_calls:
+                if cancel_event is not None and cancel_event.is_set():
+                    return
                 fn = call.get("function", {})
                 tool_name = str(fn.get("name", ""))
                 raw_args = fn.get("arguments", {})
@@ -226,6 +229,8 @@ class JarvisBrain:
         # Fallback: if the model returned zero tokens and zero tool calls, retry once without tools.
         if not "".join(final_chunks).strip():
             for token, _calls in self._stream_once(messages, include_tools=False):
+                if cancel_event is not None and cancel_event.is_set():
+                    return
                 if token:
                     final_chunks.append(token)
                     yield token

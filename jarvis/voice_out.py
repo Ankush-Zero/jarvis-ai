@@ -47,3 +47,10 @@ class VoiceOutput:
         self.engine.setProperty("rate", rate if rate is not None else self.default_rate)
         self.engine.say(spoken)
         self.engine.runAndWait()
+
+    def stop(self) -> None:
+        """Stop any ongoing or queued speech output."""
+        try:
+            self.engine.stop()
+        except Exception:
+            pass

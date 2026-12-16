@@ -19,13 +19,24 @@ def resolve_workspace_path(
     workspace_dir: Path = WORKSPACE_DIR,
 ) -> Path:
     """Resolve a relative path strictly inside workspace/, blocking traversal or core edits."""
-    raw = filename.strip()
+    raw = str(filename or "").strip()
     if not raw:
         raise WorkspacePathError("Filename cannot be empty.")
+
+    if raw.startswith(("/", "\\")):
+        raise WorkspacePathError("Absolute paths are blocked. Use a relative filename inside workspace/.")
 
     candidate = Path(raw)
     if candidate.is_absolute():
         raise WorkspacePathError("Absolute paths are blocked. Use a relative filename inside workspace/.")
+
+    # Normalize redundant leading './workspace/' or 'workspace/' prefix when targeting workspace/
+    parts = list(candidate.parts)
+    while parts and parts[0] == ".":
+        parts.pop(0)
+    if len(parts) > 1 and parts[0].lower() == workspace_dir.name.lower():
+        parts = parts[1:]
+    candidate = Path(*parts) if parts else Path(raw)
 
     base = workspace_dir.resolve()
     target = (base / candidate).resolve()
@@ -58,15 +69,24 @@ def read_workspace_file(filename: str, workspace_dir: Path = WORKSPACE_DIR) -> s
 
     if not target.exists() or not target.is_file():
         return f"File '{filename}' does not exist in workspace/."
-    try:
-        return target.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
+
+    raw_bytes = target.read_bytes()
+    if b"\x00" in raw_bytes[:4096]:
         return f"File '{filename}' is binary and cannot be read as plain text."
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("cp1252", errors="replace")
+
+    if len(text) > 12000:
+        return text[:12000] + "\n... (file truncated)"
+    return text
 
 
 def write_workspace_file(
     filename: str,
-    content: str,
+    content: str = "",
     workspace_dir: Path = WORKSPACE_DIR,
 ) -> str:
     """Create or overwrite a code/text file strictly inside workspace/."""
@@ -75,10 +95,86 @@ def write_workspace_file(
     except WorkspacePathError as exc:
         return str(exc)
 
+    text = "" if content is None else str(content)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    target.write_text(text, encoding="utf-8")
     rel = target.relative_to(workspace_dir.resolve()).as_posix()
-    return f"Saved workspace/{rel} ({len(content)} characters)."
+    return f"Saved workspace/{rel} ({len(text)} characters)."
+
+
+def edit_workspace_file(
+    filename: str,
+    find_text: str,
+    replace_text: str = "",
+    workspace_dir: Path = WORKSPACE_DIR,
+) -> str:
+    """Replace matching text inside an existing workspace/ text or code file."""
+    try:
+        target = resolve_workspace_path(filename, workspace_dir)
+    except WorkspacePathError as exc:
+        return str(exc)
+
+    if not target.exists() or not target.is_file():
+        return f"File '{filename}' does not exist in workspace/."
+    if not find_text:
+        return "find_text cannot be empty."
+
+    raw_bytes = target.read_bytes()
+    if b"\x00" in raw_bytes[:4096]:
+        return f"File '{filename}' is binary and cannot be edited as plain text."
+
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    count = text.count(find_text)
+    if count == 0:
+        return f"Text not found in workspace/{target.relative_to(workspace_dir.resolve()).as_posix()}."
+
+    updated = text.replace(find_text, replace_text)
+    target.write_text(updated, encoding="utf-8")
+    rel = target.relative_to(workspace_dir.resolve()).as_posix()
+    return f"Updated workspace/{rel} ({count} replacement(s))."
+
+
+def delete_workspace_file(filename: str, workspace_dir: Path = WORKSPACE_DIR) -> str:
+    """Delete a file inside the sandboxed workspace/ directory."""
+    try:
+        target = resolve_workspace_path(filename, workspace_dir)
+    except WorkspacePathError as exc:
+        return str(exc)
+
+    if not target.exists():
+        return f"File '{filename}' does not exist in workspace/."
+    if not target.is_file():
+        return f"'{filename}' is a directory, not a file."
+
+    rel = target.relative_to(workspace_dir.resolve()).as_posix()
+    target.unlink()
+    return f"Deleted workspace/{rel}."
+
+
+def rename_workspace_file(
+    old_filename: str,
+    new_filename: str,
+    workspace_dir: Path = WORKSPACE_DIR,
+) -> str:
+    """Rename or move a file strictly inside workspace/."""
+    try:
+        old_target = resolve_workspace_path(old_filename, workspace_dir)
+        new_target = resolve_workspace_path(new_filename, workspace_dir)
+    except WorkspacePathError as exc:
+        return str(exc)
+
+    if not old_target.exists() or not old_target.is_file():
+        return f"File '{old_filename}' does not exist in workspace/."
+    if new_target.exists():
+        return f"Target '{new_filename}' already exists in workspace/."
+
+    new_target.parent.mkdir(parents=True, exist_ok=True)
+    old_target.rename(new_target)
+    base = workspace_dir.resolve()
+    return (
+        f"Moved workspace/{old_target.relative_to(base).as_posix()} "
+        f"-> workspace/{new_target.relative_to(base).as_posix()}."
+    )
 
 
 def run_workspace_script(
@@ -103,6 +199,8 @@ def run_workspace_script(
             cwd=str(workspace_dir.resolve()),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
@@ -120,6 +218,9 @@ WORKSPACE_TOOL_REGISTRY: dict[str, Callable[..., str]] = {
     "list_workspace_files": list_workspace_files,
     "read_workspace_file": read_workspace_file,
     "write_workspace_file": write_workspace_file,
+    "edit_workspace_file": edit_workspace_file,
+    "delete_workspace_file": delete_workspace_file,
+    "rename_workspace_file": rename_workspace_file,
     "run_workspace_script": run_workspace_script,
 }
 
@@ -150,7 +251,7 @@ WORKSPACE_TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "write_workspace_file",
-            "description": "Write or update a code or text file safely inside workspace/ (cannot modify core jarvis code).",
+            "description": "Write or overwrite a code or text file safely inside workspace/.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -158,6 +259,51 @@ WORKSPACE_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "content": {"type": "string", "description": "Full text/code to write into the file."},
                 },
                 "required": ["filename", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_workspace_file",
+            "description": "Replace text in an existing file inside workspace/.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": {"type": "string", "description": "Relative filename inside workspace/."},
+                    "find_text": {"type": "string", "description": "Exact text to find."},
+                    "replace_text": {"type": "string", "description": "Replacement text."},
+                },
+                "required": ["filename", "find_text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_workspace_file",
+            "description": "Delete a file inside workspace/.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": {"type": "string", "description": "Relative filename inside workspace/ to delete."}
+                },
+                "required": ["filename"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rename_workspace_file",
+            "description": "Rename or move a file inside workspace/.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "old_filename": {"type": "string", "description": "Current relative path in workspace/."},
+                    "new_filename": {"type": "string", "description": "New relative path in workspace/."},
+                },
+                "required": ["old_filename", "new_filename"],
             },
         },
     },
