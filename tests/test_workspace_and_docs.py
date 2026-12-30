@@ -12,8 +12,11 @@ from jarvis.doc_tools import (
     create_pdf,
     create_powerpoint,
     create_word_doc,
+    edit_powerpoint,
     edit_word_doc,
     read_pdf_text,
+    read_powerpoint,
+    read_word_doc,
 )
 from jarvis.workspace_tools import (
     WorkspacePathError,
@@ -46,6 +49,10 @@ class TestWorkspaceAndDocTools(unittest.TestCase):
             ws_named.mkdir()
             deduped = resolve_workspace_path("workspace/app.py", ws_named)
             self.assertEqual(deduped, (ws_named / "app.py").resolve())
+
+            # Absolute path inside workspace_dir is allowed cleanly
+            inside_abs = resolve_workspace_path(str((ws_named / "inside.py").resolve()), ws_named)
+            self.assertEqual(inside_abs, (ws_named / "inside.py").resolve())
 
     def test_write_read_edit_rename_delete_and_run_workspace_script(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -131,6 +138,112 @@ class TestWorkspaceAndDocTools(unittest.TestCase):
                     ws,
                 )
                 self.assertIn("2 slides", ppt_json_res)
+
+    def test_powerpoint_and_word_in_documents_folder_with_read_and_edit(self) -> None:
+        if Presentation is None or WordDocument is None:
+            self.skipTest("python-pptx or python-docx not installed")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ws = root / "workspace"
+            home = root / "home"
+            docs = home / "Documents"
+            ws.mkdir()
+            docs.mkdir(parents=True)
+
+            outline = (
+                "Slide 1: Introduction\n"
+                "- **CUDA Basics**: Parallel computing platform built by NVIDIA\n"
+                "• Speedup: Thousands of lightweight GPU cores running together\n"
+                "1. Ecosystem: Libraries for AI, graphics, and physics\n"
+                "Notes: Emphasize real-world ML speedup.\n"
+                "\n"
+                "# Architecture\n"
+                "- Grids: Collections of thread blocks\n"
+                "- Blocks: Threads cooperating via shared memory\n"
+                "- Warps: 32 threads executing in lockstep\n"
+                "- Memory: Global, shared, and register tiers\n"
+                "- Streams: Overlap compute with transfers\n"
+                "- Kernels: C++ functions launched on the GPU\n"
+                "\n"
+                "# Next Steps\n"
+            )
+            created = create_powerpoint(
+                "cuda_pro.pptx",
+                "NVIDIA CUDA Mastery",
+                outline,
+                subtitle="High-Performance GPU Computing",
+                theme="corporate",
+                location="documents",
+                workspace_dir=ws,
+                home_dir=home,
+            )
+            ppt_path = docs / "cuda_pro.pptx"
+            self.assertTrue(ppt_path.exists())
+            self.assertIn(str(ppt_path.resolve()), created)
+            self.assertIn("4 slides", created)
+
+            prs = Presentation(str(ppt_path))
+            self.assertAlmostEqual(prs.slide_width.inches, 13.333, places=2)
+            self.assertAlmostEqual(prs.slide_height.inches, 7.5, places=2)
+
+            text = read_powerpoint("cuda_pro.pptx", location="documents", workspace_dir=ws, home_dir=home)
+            self.assertIn("NVIDIA CUDA Mastery", text)
+            self.assertIn("High-Performance GPU Computing", text)
+            self.assertIn("Emphasize real-world ML speedup.", text)
+            self.assertNotIn("**CUDA Basics**", text)
+            self.assertIn("SECTION", text)
+
+            edited = edit_powerpoint(
+                "cuda_pro.pptx",
+                find_text="Lockstep",
+                replace_text="SIMT lockstep",
+                append_slides="# Summary\n- Key Takeaway: Profile early and optimize memory access",
+                slide_number=4,
+                new_title="Hands-On Lab",
+                new_bullets="- Install CUDA Toolkit\n- Run vector addition kernel",
+                speaker_notes="Walk through nvcc compilation.",
+                location="documents",
+                workspace_dir=ws,
+                home_dir=home,
+            )
+            self.assertIn("5 slides", edited)
+            after = read_powerpoint("cuda_pro.pptx", location="documents", workspace_dir=ws, home_dir=home)
+            self.assertIn("Hands-On Lab", after)
+            self.assertIn("Walk through nvcc compilation.", after)
+            self.assertIn("Key Takeaway:", after)
+
+            deleted = edit_powerpoint(
+                "cuda_pro.pptx",
+                delete_slide_number=5,
+                location="documents",
+                workspace_dir=ws,
+                home_dir=home,
+            )
+            self.assertIn("deleted slide 5", deleted)
+            self.assertIn("now 4 slides", deleted)
+
+            # Word doc create/read/edit directly inside Documents
+            doc_msg = create_word_doc(
+                "project_plan.docx",
+                "Project Plan",
+                "## Goals\n- **Ship v2**: Add Documents support",
+                location="documents",
+                workspace_dir=ws,
+                home_dir=home,
+            )
+            self.assertIn(str((docs / "project_plan.docx").resolve()), doc_msg)
+            self.assertIn("Ship v2", read_word_doc("project_plan.docx", location="documents", workspace_dir=ws, home_dir=home))
+
+            # Doc tools must still block unsafe paths outside home/workspace
+            blocked = create_powerpoint(
+                "C:\\Windows\\System32\\bad.pptx",
+                "Bad",
+                "# Nope\n- Nope",
+                workspace_dir=ws,
+                home_dir=home,
+            )
+            self.assertIn("Access denied", blocked)
 
 
 if __name__ == "__main__":

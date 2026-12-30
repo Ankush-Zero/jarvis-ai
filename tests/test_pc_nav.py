@@ -5,7 +5,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from jarvis.pc_nav import find_on_pc, open_user_path, search_youtube
+from jarvis.pc_nav import (
+    create_user_file,
+    edit_user_file,
+    find_on_pc,
+    list_user_folder,
+    open_user_path,
+    read_user_file,
+    search_youtube,
+)
 
 
 class TestPcNavigation(unittest.TestCase):
@@ -59,6 +67,65 @@ class TestPcNavigation(unittest.TestCase):
             "https://www.youtube.com/results?search_query=Iron+Man+Jarvis"
         )
         self.assertIn("Iron Man Jarvis", res)
+
+    def test_create_user_file_in_desktop_documents_and_blocks_unsafe_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            home = Path(tmp_dir)
+            (home / "Desktop").mkdir()
+            (home / "Documents").mkdir()
+
+            res_desk = create_user_file("notes.txt", "hello desktop", location="desktop", home_dir=home)
+            self.assertIn("Created file:", res_desk)
+            self.assertEqual((home / "Desktop" / "notes.txt").read_text(encoding="utf-8"), "hello desktop")
+
+            res_docs = create_user_file("Documents/sub/todo.txt", "task 1", home_dir=home)
+            self.assertIn("Created file:", res_docs)
+            self.assertEqual((home / "Documents" / "sub" / "todo.txt").read_text(encoding="utf-8"), "task 1")
+
+            res_outside = create_user_file("C:\\Windows\\System32\\hack.txt", "nope", home_dir=home)
+            self.assertIn("Access denied", res_outside)
+
+            core_file = Path(__file__).resolve().parent.parent / "jarvis" / "brain.py"
+            res_core = create_user_file(str(core_file), "nope", home_dir=home)
+            self.assertIn("Access denied", res_core)
+
+    def test_list_read_and_edit_user_file_in_documents_and_onedrive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            home = Path(tmp_dir)
+            docs = home / "Documents"
+            od_docs = home / "OneDrive" / "Documents"
+            docs.mkdir(parents=True)
+            od_docs.mkdir(parents=True)
+            (docs / "notes.txt").write_text("alpha line\nbeta line", encoding="utf-8")
+            (od_docs / "cloud_note.txt").write_text("from onedrive", encoding="utf-8")
+
+            listing = list_user_folder("documents", home_dir=home)
+            self.assertIn("notes.txt", listing)
+            self.assertIn("cloud_note.txt", listing)
+
+            self.assertEqual(read_user_file("notes.txt", location="documents", home_dir=home), "alpha line\nbeta line")
+            self.assertEqual(read_user_file("cloud_note.txt", location="documents", home_dir=home), "from onedrive")
+
+            edit_res = edit_user_file(
+                "notes.txt",
+                find_text="alpha",
+                replace_text="updated",
+                append_text="gamma line",
+                location="documents",
+                home_dir=home,
+            )
+            self.assertIn("Updated file:", edit_res)
+            self.assertEqual(
+                (docs / "notes.txt").read_text(encoding="utf-8"),
+                "updated line\nbeta line\ngamma line",
+            )
+
+            blocked_read = read_user_file("C:\\Windows\\System32\\drivers\\etc\\hosts", home_dir=home)
+            self.assertIn("Access denied", blocked_read)
+
+            core_file = Path(__file__).resolve().parent.parent / "jarvis" / "brain.py"
+            blocked_edit = edit_user_file(str(core_file), find_text="a", replace_text="b", home_dir=home)
+            self.assertIn("Access denied", blocked_edit)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ class TestWebDashboard(unittest.TestCase):
     def _build_client(self):
         mock_brain = MagicMock()
         mock_brain.model = "qwen2.5:3b"
-        mock_brain.check_status.return_value = (True, ["qwen2.5:3b"])
+        mock_brain.check_status.return_value = (True, ["qwen2.5:3b", "qwen2.5-coder:7b"])
         mock_brain.chat_stream.return_value = iter(["Hello ", "Ankush!"])
         mock_brain.last_mood = SimpleNamespace(mood="excited", speech_rate=192)
         mock_brain.memory.list_memories.return_value = "1. Likes Python"
@@ -45,6 +45,22 @@ class TestWebDashboard(unittest.TestCase):
         data = res.json()
         self.assertTrue(data["ollama_running"])
         self.assertEqual(data["model"], "qwen2.5:3b")
+        self.assertEqual(data["available_models"], ["qwen2.5:3b", "qwen2.5-coder:7b"])
+
+    def test_model_switch_endpoint(self) -> None:
+        client, mock_brain, _ = self._build_client()
+        res = client.post("/api/model", json={"model": "qwen2.5-coder:7b"})
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["model"], "qwen2.5-coder:7b")
+        mock_brain.set_model.assert_called_once_with("qwen2.5-coder:7b")
+
+        missing = client.post("/api/model", json={"model": "nonexistent:99b"})
+        self.assertEqual(missing.status_code, 404)
+
+        empty = client.post("/api/model", json={"model": "   "})
+        self.assertEqual(empty.status_code, 400)
 
     def test_chat_streams_ndjson_tokens(self) -> None:
         client, _, mock_speaker = self._build_client()

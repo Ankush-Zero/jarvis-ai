@@ -15,7 +15,7 @@ from jarvis.config import (
 )
 from jarvis.emotion import MoodProfile, detect_emotion
 from jarvis.memory import PersistentMemory
-from jarvis.tools import TOOL_DEFINITIONS, execute_tool
+from jarvis.tools import TOOL_DEFINITIONS, TOOL_NAME_ALIASES, execute_tool
 
 ToolCallback = Callable[[str, dict[str, Any], str], None]
 
@@ -53,6 +53,14 @@ class JarvisBrain:
         """Clear conversation history (short-term memory)."""
         self.history.clear()
 
+    def set_model(self, model_name: str) -> str:
+        """Switch the active Ollama model used for subsequent requests."""
+        cleaned = str(model_name or "").strip()
+        if not cleaned:
+            raise BrainError("Model name cannot be empty.")
+        self.model = cleaned
+        return self.model
+
     def check_status(self) -> tuple[bool, list[str]]:
         """Check whether Ollama is reachable and return available model names."""
         try:
@@ -82,14 +90,25 @@ class JarvisBrain:
             {"role": "user", "content": user_message},
         ]
 
-    def _record_turn(self, user_message: str, assistant_reply: str) -> None:
-        """Save both sides of a non-empty turn and trim old turns if needed."""
-        if not assistant_reply.strip():
+    def _record_turn(
+        self,
+        user_message: str,
+        assistant_reply: str,
+        extra_messages: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Save a completed turn (including any tool rounds) and trim at user boundaries."""
+        if not assistant_reply.strip() and not extra_messages:
             return
         self.history.append({"role": "user", "content": user_message})
-        self.history.append({"role": "assistant", "content": assistant_reply})
+        if extra_messages:
+            self.history.extend(extra_messages)
+        if assistant_reply.strip():
+            self.history.append({"role": "assistant", "content": assistant_reply})
         if self.max_history > 0 and len(self.history) > self.max_history:
-            self.history = self.history[-self.max_history :]
+            trimmed = self.history[-self.max_history :]
+            while trimmed and trimmed[0].get("role") != "user":
+                trimmed.pop(0)
+            self.history = trimmed
 
     def warm_up(self) -> None:
         """Preload the model into memory so the first chat turn responds immediately."""
@@ -166,6 +185,70 @@ class JarvisBrain:
         except requests.RequestException as exc:
             raise BrainError(f"Request to Ollama failed: {exc}") from exc
 
+    def _valid_tool_names(self) -> set[str]:
+        """Return the set of tool names currently registered on this brain."""
+        names: set[str] = set()
+        for tool in self.tools:
+            fn = tool.get("function") if isinstance(tool, dict) else None
+            if isinstance(fn, dict) and fn.get("name"):
+                names.add(str(fn["name"]))
+        return names
+
+    @staticmethod
+    def _coerce_tool_call_dict(
+        obj: dict[str, Any],
+        valid_tool_names: set[str],
+    ) -> dict[str, Any] | None:
+        """Convert a parsed JSON dict into an Ollama tool_call entry if it names a real tool."""
+        fn_block = obj.get("function") if isinstance(obj.get("function"), dict) else obj
+        raw_name = fn_block.get("name")
+        if not isinstance(raw_name, str):
+            return None
+        name = raw_name if raw_name in valid_tool_names else TOOL_NAME_ALIASES.get(raw_name, "")
+        if not name or name not in valid_tool_names:
+            return None
+        if "arguments" not in fn_block and "parameters" not in fn_block and len(fn_block) > 1:
+            return None
+
+        raw_args = fn_block.get("arguments", fn_block.get("parameters", {}))
+        if isinstance(raw_args, str):
+            try:
+                raw_args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                raw_args = {}
+        args = raw_args if isinstance(raw_args, dict) else {}
+        return {"function": {"name": name, "arguments": args}}
+
+    @classmethod
+    def _extract_text_tool_calls(
+        cls,
+        text: str,
+        valid_tool_names: set[str],
+    ) -> list[dict[str, Any]]:
+        """Parse fallback text/JSON tool calls emitted by models like qwen2.5-coder."""
+        if not text or not valid_tool_names:
+            return []
+
+        decoder = json.JSONDecoder()
+        calls: list[dict[str, Any]] = []
+        idx = 0
+        length = len(text)
+        while idx < length:
+            if text[idx] == "{":
+                try:
+                    obj, end_idx = decoder.raw_decode(text, idx)
+                except json.JSONDecodeError:
+                    idx += 1
+                    continue
+                if isinstance(obj, dict):
+                    call = cls._coerce_tool_call_dict(obj, valid_tool_names)
+                    if call is not None:
+                        calls.append(call)
+                        idx = end_idx
+                        continue
+            idx += 1
+        return calls
+
     def chat_stream(
         self,
         user_message: str,
@@ -180,32 +263,65 @@ class JarvisBrain:
 
         messages = self._build_messages(cleaned)
         final_chunks: list[str] = []
+        turn_tool_messages: list[dict[str, Any]] = []
+        valid_tools = self._valid_tool_names()
 
         for round_idx in range(max_tool_rounds + 1):
             round_text: list[str] = []
             tool_calls: list[dict[str, Any]] = []
             allow_tools = round_idx < max_tool_rounds
+            pending = ""
+            holding_potential_tool = False
 
             for token, calls in self._stream_once(messages, include_tools=allow_tools):
                 if cancel_event is not None and cancel_event.is_set():
                     return
                 if token:
                     round_text.append(token)
-                    final_chunks.append(token)
-                    yield token
+                    if allow_tools:
+                        pending += token
+                        stripped = pending.lstrip()
+                        if not holding_potential_tool and (
+                            stripped.startswith(("{", "[", "<", "`"))
+                            or "```" in pending
+                            or "<tool_call" in pending
+                            or '{"name"' in pending
+                            or '{"function"' in pending
+                        ):
+                            holding_potential_tool = True
+
+                        if not holding_potential_tool:
+                            final_chunks.append(pending)
+                            yield pending
+                            pending = ""
+                    else:
+                        final_chunks.append(token)
+                        yield token
                 if calls:
                     tool_calls.extend(calls)
+
+            full_round_text = "".join(round_text)
+            if allow_tools and not tool_calls and full_round_text:
+                tool_calls = self._extract_text_tool_calls(full_round_text, valid_tools)
+
+            if pending and not tool_calls:
+                final_chunks.append(pending)
+                yield pending
 
             if not tool_calls:
                 break
 
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": "".join(round_text),
-                    "tool_calls": tool_calls,
-                }
-            )
+            if final_chunks and not "".join(final_chunks).endswith(("\n", " ")):
+                final_chunks.append("\n\n")
+                yield "\n\n"
+
+            assistant_tool_msg = {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": tool_calls,
+            }
+            messages.append(assistant_tool_msg)
+            turn_tool_messages.append(assistant_tool_msg)
 
             for call in tool_calls:
                 if cancel_event is not None and cancel_event.is_set():
@@ -224,7 +340,9 @@ class JarvisBrain:
                 if on_tool_call is not None:
                     on_tool_call(tool_name, args, result)
 
-                messages.append({"role": "tool", "content": result})
+                tool_msg = {"role": "tool", "content": result}
+                messages.append(tool_msg)
+                turn_tool_messages.append(tool_msg)
 
         # Fallback: if the model returned zero tokens and zero tool calls, retry once without tools.
         if not "".join(final_chunks).strip():
@@ -235,7 +353,7 @@ class JarvisBrain:
                     final_chunks.append(token)
                     yield token
 
-        self._record_turn(cleaned, "".join(final_chunks))
+        self._record_turn(cleaned, "".join(final_chunks), extra_messages=turn_tool_messages)
 
     def chat(
         self,

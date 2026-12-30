@@ -124,6 +124,21 @@ def run_wake_word_loop(
         time.sleep(0.25)
 
 
+def _resolve_model_choice(query: str, available_models: list[str]) -> str | None:
+    """Resolve an exact model name or unique substring (e.g. 'coder' -> 'qwen2.5-coder:7b')."""
+    cleaned = query.strip()
+    if not cleaned:
+        return None
+    lower = cleaned.lower()
+    for model in available_models:
+        if model.lower() == lower:
+            return model
+    matches = [model for model in available_models if lower in model.lower()]
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Jarvis AI Assistant")
     parser.add_argument(
@@ -193,8 +208,9 @@ def main() -> None:
         f"Ready! Voice output: {'ON' if voice_enabled else 'OFF'} | "
         f"Mic input: {'READY' if listener else 'UNAVAILABLE'}\n"
         "Tips: Type a message, press Enter to speak once, '/wake' for 'Hey Jarvis' mode,\n"
-        "      '/talk' continuous voice, '/remember <fact>', '/memories', '/forget <id>',\n"
-        "      '/voice' mute/unmute, '/reset', '/exit'. (Or 'python main.py --web' for Web UI.)\n"
+        "      '/talk' continuous voice, '/model <name>' switch model, '/remember <fact>',\n"
+        "      '/memories', '/forget <id>', '/voice' mute/unmute, '/reset', '/exit'.\n"
+        "      (Or 'python main.py --web' for Web UI.)\n"
     )
 
     while True:
@@ -237,6 +253,29 @@ def main() -> None:
         if cmd.startswith("/forget"):
             target = user_input[len("/forget") :].strip()
             print(f"Jarvis: {brain.memory.forget(target)}\n")
+            continue
+        if cmd == "/model" or cmd.startswith("/model "):
+            arg = user_input[len("/model") :].strip()
+            ok, available = brain.check_status()
+            if not ok:
+                print("[!] Cannot reach Ollama to inspect installed models.\n")
+                continue
+            if not arg:
+                listed = ", ".join(available) if available else "none"
+                print(f"Active model: {brain.model}\nInstalled models: {listed}\n")
+                continue
+            chosen = _resolve_model_choice(arg, available)
+            if chosen is None:
+                listed = ", ".join(available) if available else "none"
+                print(f"[!] Could not match '{arg}'. Installed models: {listed}\n")
+                continue
+            brain.set_model(chosen)
+            print(f"Switching to '{chosen}' and warming up...", flush=True)
+            try:
+                brain.warm_up()
+                print(f"Jarvis: Switched active model to {brain.model}.\n")
+            except BrainError as err:
+                print(f"[Error] {err}\n")
             continue
         if cmd == "/voice":
             if speaker is None:

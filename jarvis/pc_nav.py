@@ -1,4 +1,4 @@
-"""PC Navigation & Smart Web Search tools for Jarvis."""
+"""PC Navigation, User Folder Access (Documents/Desktop/Downloads), & Smart Web Search tools for Jarvis."""
 
 from __future__ import annotations
 
@@ -11,6 +11,154 @@ from typing import Any, Callable
 
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv", "AppData"}
 _NOISE_WORDS = {"folder", "file", "files", "document", "doc", "docx", "ppt", "pptx", "pdf"}
+_JARVIS_PACKAGE_DIR = Path(__file__).resolve().parent
+_JARVIS_REPO_DIR = _JARVIS_PACKAGE_DIR.parent
+_PROTECTED_ROOT_FILES = {
+    "main.py",
+    "requirements.txt",
+    "start_jarvis_cli.bat",
+    "start_jarvis_web.bat",
+}
+
+
+class UserPathError(ValueError):
+    """Raised when a path escapes allowed user/workspace directories or targets Jarvis source code."""
+
+
+def is_protected_jarvis_path(target: Path) -> bool:
+    """Return True if target points inside Jarvis's own source code or core launcher files."""
+    resolved = target.resolve()
+    return (
+        resolved.is_relative_to(_JARVIS_PACKAGE_DIR)
+        or resolved.is_relative_to(_JARVIS_REPO_DIR / "tests")
+        or (resolved.parent == _JARVIS_REPO_DIR and resolved.name.lower() in _PROTECTED_ROOT_FILES)
+    )
+
+
+def _get_shortcut_candidates(key: str, home: Path, ws: Path) -> list[Path] | None:
+    """Return candidate directories for a friendly folder shortcut."""
+    onedrive = home / "OneDrive"
+    mapping: dict[str, list[Path]] = {
+        "desktop": [home / "Desktop", onedrive / "Desktop"],
+        "documents": [home / "Documents", onedrive / "Documents"],
+        "docs": [home / "Documents", onedrive / "Documents"],
+        "my documents": [home / "Documents", onedrive / "Documents"],
+        "onedrive_documents": [onedrive / "Documents"],
+        "onedrive documents": [onedrive / "Documents"],
+        "downloads": [home / "Downloads"],
+        "pictures": [home / "Pictures", onedrive / "Pictures"],
+        "music": [home / "Music"],
+        "videos": [home / "Videos"],
+        "workspace": [ws],
+        "home": [home],
+    }
+    return mapping.get(key.strip().lower())
+
+
+def _resolve_shortcut_dir(key: str, home: Path, ws: Path) -> Path | None:
+    """Resolve a friendly folder shortcut like 'desktop' or 'documents'."""
+    candidates = _get_shortcut_candidates(key, home, ws)
+    if not candidates:
+        return None
+    for option in candidates:
+        if option.exists():
+            return option
+    return candidates[0]
+
+
+def resolve_user_target_path(
+    filename: str,
+    location: str = "",
+    *,
+    home_dir: Path | None = None,
+    workspace_dir: Path | None = None,
+    must_exist: bool = False,
+    allow_write: bool = False,
+    default_to_workspace: bool = True,
+) -> Path:
+    """Safely resolve a path inside user folders (Documents, Desktop, etc.) or workspace/.
+
+    When ``must_exist=True`` and ``location`` is a shortcut with multiple candidates
+    (such as ``documents`` -> ``Documents`` and ``OneDrive\\Documents``), both locations
+    are checked so Jarvis can seamlessly open, read, and edit files in either folder.
+    """
+    raw = str(filename or "").strip().strip('"').strip("'")
+    if not raw:
+        raise UserPathError("Please provide a filename or path.")
+
+    home = (home_dir or Path.home()).resolve()
+    ws = (workspace_dir if workspace_dir is not None else Path("workspace")).resolve()
+    loc_key = str(location or "").strip().lower()
+
+    candidate = Path(raw).expanduser() if raw.startswith("~") else Path(raw)
+    target: Path
+
+    if candidate.is_absolute() or raw.startswith(("/", "\\")):
+        target = candidate.resolve()
+    elif loc_key:
+        candidates = _get_shortcut_candidates(loc_key, home, ws)
+        parts = list(candidate.parts)
+        if len(parts) > 1 and parts[0].lower() in {
+            loc_key,
+            "documents" if loc_key in {"docs", "my documents"} else loc_key,
+        }:
+            candidate = Path(*parts[1:])
+
+        if candidates:
+            resolved_opts = [(opt.resolve() / candidate).resolve() for opt in candidates]
+            if must_exist:
+                target = next((opt for opt in resolved_opts if opt.exists()), resolved_opts[0])
+            else:
+                target = next((opt for opt in resolved_opts if opt.parent.exists()), resolved_opts[0])
+        else:
+            target = (home / location.strip() / candidate).resolve()
+    else:
+        parts = list(candidate.parts)
+        shortcut_candidates = (
+            _get_shortcut_candidates(parts[0], home, ws) if len(parts) > 1 else None
+        )
+        if shortcut_candidates:
+            sub = Path(*parts[1:])
+            resolved_opts = [(opt.resolve() / sub).resolve() for opt in shortcut_candidates]
+            if must_exist:
+                target = next((opt for opt in resolved_opts if opt.exists()), resolved_opts[0])
+            else:
+                target = next((opt for opt in resolved_opts if opt.parent.exists()), resolved_opts[0])
+        elif must_exist:
+            search_opts = [
+                (ws / candidate).resolve(),
+                (home / "Documents" / candidate).resolve(),
+                (home / "OneDrive" / "Documents" / candidate).resolve(),
+                (home / candidate).resolve(),
+                (home / "OneDrive" / candidate).resolve(),
+            ]
+            target = next((opt for opt in search_opts if opt.exists()), search_opts[0])
+        else:
+            base = ws if default_to_workspace else (home / "Documents").resolve()
+            target = (base / candidate).resolve()
+
+    if not (target.is_relative_to(home) or target.is_relative_to(ws)):
+        raise UserPathError(
+            "Access denied: Jarvis can only access files inside your user directory "
+            "(Documents, Desktop, Downloads, etc.) or workspace/."
+        )
+
+    if allow_write and is_protected_jarvis_path(target):
+        raise UserPathError(
+            "Access denied: Jarvis cannot overwrite its own source code. "
+            "Use Documents, Desktop, Downloads, or workspace/."
+        )
+
+    return target
+
+
+def format_display_path(target: Path, workspace_dir: Path | None = None) -> str:
+    """Format a path cleanly as workspace/... when inside workspace, otherwise full path."""
+    ws = (workspace_dir if workspace_dir is not None else Path("workspace")).resolve()
+    resolved = target.resolve()
+    if resolved.is_relative_to(ws):
+        return f"workspace/{resolved.relative_to(ws).as_posix()}"
+    return str(resolved)
 
 
 def _as_bool(value: Any) -> bool:
@@ -154,6 +302,74 @@ def find_on_pc(
     return f"Found {len(matches)} match(es) for '{query}':\n{listed}"
 
 
+def list_user_folder(
+    location: str = "documents",
+    subfolder: str = "",
+    home_dir: Path | None = None,
+) -> str:
+    """List folders and files inside Documents (including OneDrive Documents), Desktop, Downloads, etc."""
+    home = (home_dir or Path.home()).resolve()
+    ws = Path("workspace").resolve()
+    loc = str(location or "documents").strip()
+    sub = str(subfolder or "").strip()
+
+    if sub:
+        try:
+            roots = [
+                resolve_user_target_path(
+                    sub,
+                    location=loc,
+                    home_dir=home,
+                    workspace_dir=ws,
+                    must_exist=True,
+                )
+            ]
+        except UserPathError as exc:
+            return str(exc)
+    else:
+        shortcut_opts = _get_shortcut_candidates(loc.lower(), home, ws)
+        if shortcut_opts:
+            roots = _dedupe_existing(shortcut_opts)
+            if not roots:
+                return f"Folder '{loc}' does not exist yet."
+        else:
+            try:
+                roots = [
+                    resolve_user_target_path(
+                        loc,
+                        home_dir=home,
+                        workspace_dir=ws,
+                        must_exist=True,
+                    )
+                ]
+            except UserPathError as exc:
+                return str(exc)
+
+    sections: list[str] = []
+    for root in roots:
+        if not root.exists():
+            sections.append(f"Path does not exist: {root}")
+            continue
+        if not root.is_dir():
+            sections.append(f"Not a folder: {root}")
+            continue
+
+        entries = sorted(
+            (e for e in root.iterdir() if e.name not in _SKIP_DIRS and not e.name.startswith(".")),
+            key=lambda p: (not p.is_dir(), p.name.lower()),
+        )
+        if not entries:
+            sections.append(f"{root}: (empty)")
+            continue
+        shown = entries[:60]
+        lines = [f"- {'[DIR] ' if e.is_dir() else ''}{e.name}" for e in shown]
+        if len(entries) > 60:
+            lines.append(f"... ({len(entries) - 60} more item(s))")
+        sections.append(f"Contents of {root}:\n" + "\n".join(lines))
+
+    return "\n\n".join(sections)
+
+
 def open_user_path(path: str, home_dir: Path | None = None) -> str:
     """Open a folder or file inside the user's home directory or workspace/."""
     raw = str(path or "").strip()
@@ -162,43 +378,21 @@ def open_user_path(path: str, home_dir: Path | None = None) -> str:
 
     home = (home_dir or Path.home()).resolve()
     ws = Path("workspace").resolve()
-    shortcut_roots = {
-        "documents": home / "Documents",
-        "docs": home / "Documents",
-        "downloads": home / "Downloads",
-        "desktop": home / "Desktop",
-        "pictures": home / "Pictures",
-        "music": home / "Music",
-        "videos": home / "Videos",
-        "workspace": ws,
-        "home": home,
-    }
     lower = raw.lower()
-    if lower in shortcut_roots:
-        target = shortcut_roots[lower].resolve()
-    else:
-        candidate = Path(raw).expanduser() if raw.startswith("~") else Path(raw)
-        if candidate.is_absolute() or raw.startswith(("/", "\\")):
-            target = candidate.resolve()
-        else:
-            # Try CWD, workspace/, home/, and OneDrive/ for relative paths
-            rel_candidates = [
-                candidate,
-                ws / candidate,
-                home / candidate,
-                home / "OneDrive" / candidate,
-            ]
-            if len(candidate.parts) > 1 and candidate.parts[0].lower() == "workspace":
-                rel_candidates.insert(1, ws / Path(*candidate.parts[1:]))
-            target = candidate.resolve()
-            for opt in rel_candidates:
-                resolved_opt = opt.resolve()
-                if (resolved_opt.is_relative_to(home) or resolved_opt.is_relative_to(ws)) and resolved_opt.exists():
-                    target = resolved_opt
-                    break
 
-    if not (target.is_relative_to(home) or target.is_relative_to(ws)):
-        return "Access denied: Jarvis can only open folders/files inside your user directory or workspace/."
+    shortcut = _resolve_shortcut_dir(lower, home, ws)
+    if shortcut is not None:
+        target = shortcut.resolve()
+    else:
+        try:
+            target = resolve_user_target_path(
+                raw,
+                home_dir=home,
+                workspace_dir=ws,
+                must_exist=True,
+            )
+        except UserPathError as exc:
+            return str(exc)
 
     if not target.exists():
         return f"Path does not exist: {target}"
@@ -207,6 +401,157 @@ def open_user_path(path: str, home_dir: Path | None = None) -> str:
         os.startfile(str(target))  # type: ignore[attr-defined]
         return f"Opened: {target}"
     return f"Verified path exists: {target}"
+
+
+def create_user_file(
+    filename: str,
+    content: str = "",
+    location: str = "",
+    home_dir: Path | None = None,
+) -> str:
+    """Create or write a text/code file safely inside user folders (Desktop, Documents, etc.) or workspace/."""
+    try:
+        target = resolve_user_target_path(
+            filename,
+            location=location,
+            home_dir=home_dir,
+            allow_write=True,
+            default_to_workspace=True,
+        )
+    except UserPathError as exc:
+        return str(exc)
+
+    if target.exists() and target.is_dir():
+        return f"Cannot create file '{target.name}' because a folder with that name already exists."
+
+    text = "" if content is None else str(content)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    return f"Created file: {target} ({len(text)} characters)."
+
+
+def read_user_file(
+    filename: str,
+    location: str = "documents",
+    home_dir: Path | None = None,
+) -> str:
+    """Read a text/code file (or delegate .docx/.pptx/.pdf) from Documents, Desktop, Downloads, or workspace/."""
+    try:
+        target = resolve_user_target_path(
+            filename,
+            location=location,
+            home_dir=home_dir,
+            must_exist=True,
+        )
+    except UserPathError as exc:
+        return str(exc)
+
+    if not target.exists() or not target.is_file():
+        return f"File '{filename}' was not found (checked {target})."
+
+    suffix = target.suffix.lower()
+    if suffix == ".pdf":
+        from jarvis.doc_tools import read_pdf_text
+
+        return read_pdf_text(str(target), home_dir=home_dir)
+    if suffix == ".docx":
+        from jarvis.doc_tools import read_word_doc
+
+        return read_word_doc(str(target), home_dir=home_dir)
+    if suffix == ".pptx":
+        from jarvis.doc_tools import read_powerpoint
+
+        return read_powerpoint(str(target), home_dir=home_dir)
+
+    raw_bytes = target.read_bytes()
+    if b"\x00" in raw_bytes[:4096]:
+        return f"File '{target.name}' is binary and cannot be read as plain text."
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("cp1252", errors="replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+
+    if len(text) > 12000:
+        return text[:12000] + "\n... (file truncated)"
+    return text
+
+
+def edit_user_file(
+    filename: str,
+    find_text: str = "",
+    replace_text: str = "",
+    append_text: str = "",
+    location: str = "documents",
+    home_dir: Path | None = None,
+) -> str:
+    """Edit an existing text/code file in Documents, Desktop, Downloads, or workspace/."""
+    try:
+        target = resolve_user_target_path(
+            filename,
+            location=location,
+            home_dir=home_dir,
+            must_exist=True,
+            allow_write=True,
+        )
+    except UserPathError as exc:
+        return str(exc)
+
+    if not target.exists() or not target.is_file():
+        return f"File '{filename}' was not found (checked {target})."
+
+    suffix = target.suffix.lower()
+    if suffix == ".docx":
+        from jarvis.doc_tools import edit_word_doc
+
+        return edit_word_doc(
+            str(target),
+            append_text=append_text,
+            find_text=find_text,
+            replace_text=replace_text,
+            home_dir=home_dir,
+        )
+    if suffix == ".pptx":
+        from jarvis.doc_tools import edit_powerpoint
+
+        return edit_powerpoint(
+            str(target),
+            find_text=find_text,
+            replace_text=replace_text,
+            append_slides=append_text,
+            home_dir=home_dir,
+        )
+
+    raw_bytes = target.read_bytes()
+    if b"\x00" in raw_bytes[:4096]:
+        return f"File '{target.name}' is binary and cannot be edited as plain text."
+
+    text = raw_bytes.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    changes = 0
+    needle = "" if find_text is None else str(find_text)
+    replacement = "" if replace_text is None else str(replace_text)
+
+    if needle:
+        count = text.count(needle)
+        if count > 0:
+            text = text.replace(needle, replacement)
+            changes += count
+
+    appended = "" if append_text is None else str(append_text)
+    if appended:
+        if text and not text.endswith("\n"):
+            text += "\n"
+        text += appended
+        changes += 1
+
+    if changes == 0:
+        if needle:
+            return f"No matches found for '{needle}' in {target}."
+        return "Provide find_text or append_text to edit the file."
+
+    target.write_text(text, encoding="utf-8")
+    return f"Updated file: {target} ({changes} edit(s) applied)."
 
 
 def search_youtube(query: str) -> str:
@@ -223,7 +568,11 @@ def search_youtube(query: str) -> str:
 
 PC_NAV_TOOL_REGISTRY: dict[str, Callable[..., str]] = {
     "find_on_pc": find_on_pc,
+    "list_user_folder": list_user_folder,
     "open_user_path": open_user_path,
+    "create_user_file": create_user_file,
+    "read_user_file": read_user_file,
+    "edit_user_file": edit_user_file,
     "search_youtube": search_youtube,
 }
 
@@ -253,6 +602,27 @@ PC_NAV_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "list_user_folder",
+            "description": "List files and subfolders inside Documents (including OneDrive Documents), Desktop, Downloads, or workspace/.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "location": {
+                        "type": "string",
+                        "description": "Folder shortcut: 'documents' (default), 'onedrive_documents', 'desktop', 'downloads', 'workspace', etc.",
+                    },
+                    "subfolder": {
+                        "type": "string",
+                        "description": "Optional subfolder inside the chosen location, e.g. 'presentation' or 'python'.",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "open_user_path",
             "description": "Open a folder or file inside your user folders (e.g. 'documents', 'downloads', 'desktop', or a full path found by find_on_pc).",
             "parameters": {
@@ -261,6 +631,73 @@ PC_NAV_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "path": {"type": "string", "description": "Folder shortcut or full path inside your user directory."}
                 },
                 "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_user_file",
+            "description": (
+                "Create or write a text/code file in a user folder such as Documents, Desktop, Downloads, "
+                "Pictures, Music, Videos, or workspace/."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": {
+                        "type": "string",
+                        "description": "File name or path, e.g. 'notes.txt', 'Documents/notes.txt', or full path inside user directory.",
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Optional text or code content to write into the file.",
+                    },
+                    "location": {
+                        "type": "string",
+                        "description": "Optional target folder: 'documents', 'desktop', 'downloads', 'pictures', 'music', 'videos', 'home', or 'workspace'.",
+                    },
+                },
+                "required": ["filename"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_user_file",
+            "description": "Read a file (text, code, .docx, .pptx, or .pdf) from Documents, Desktop, Downloads, or workspace/.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": {"type": "string", "description": "File name, relative path, or full path."},
+                    "location": {
+                        "type": "string",
+                        "description": "Optional folder: 'documents' (default), 'desktop', 'downloads', 'onedrive_documents', or 'workspace'.",
+                    },
+                },
+                "required": ["filename"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_user_file",
+            "description": "Edit an existing file (text, code, .docx, or .pptx) in Documents, Desktop, Downloads, or workspace/ by replacing or appending content.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": {"type": "string", "description": "File name, relative path, or full path."},
+                    "find_text": {"type": "string", "description": "Optional exact text to find."},
+                    "replace_text": {"type": "string", "description": "Replacement text for find_text."},
+                    "append_text": {"type": "string", "description": "Optional text or slides to append."},
+                    "location": {
+                        "type": "string",
+                        "description": "Optional folder: 'documents' (default), 'desktop', 'downloads', 'onedrive_documents', or 'workspace'.",
+                    },
+                },
+                "required": ["filename"],
             },
         },
     },

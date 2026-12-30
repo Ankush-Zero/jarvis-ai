@@ -144,6 +144,52 @@ class TestJarvisBrain(unittest.TestCase):
             with self.assertRaises(BrainError):
                 brain.chat("Hello")
 
+    def test_chat_parses_text_json_tool_calls_without_leaking_json(self) -> None:
+        tool_resp = MagicMock()
+        tool_resp.__enter__.return_value = tool_resp
+        tool_resp.status_code = 200
+        tool_resp.iter_lines.return_value = [
+            json.dumps(
+                {
+                    "message": {
+                        "content": '{"name": "write_workspace_file", "arguments": {"filename": "app.py", "content": "print(1)"}}'
+                    },
+                    "done": True,
+                }
+            )
+        ]
+
+        final_resp = MagicMock()
+        final_resp.__enter__.return_value = final_resp
+        final_resp.status_code = 200
+        final_resp.iter_lines.return_value = [
+            json.dumps({"message": {"content": "Created workspace/app.py."}, "done": True})
+        ]
+
+        recorded: list[tuple[str, dict, str]] = []
+        brain = self._make_brain(
+            model="qwen2.5-coder:7b",
+            tool_executor=lambda name, args: f"Saved {args['filename']}",
+        )
+        with patch("jarvis.brain.requests.post", side_effect=[tool_resp, final_resp]):
+            reply = brain.chat(
+                "create app.py",
+                on_tool_call=lambda n, a, r: recorded.append((n, a, r)),
+            )
+
+        self.assertEqual(reply, "Created workspace/app.py.")
+        self.assertEqual(
+            recorded,
+            [("write_workspace_file", {"filename": "app.py", "content": "print(1)"}, "Saved app.py")],
+        )
+
+    def test_set_model_updates_active_model(self) -> None:
+        brain = self._make_brain(model="qwen2.5:3b")
+        self.assertEqual(brain.set_model("qwen2.5-coder:7b"), "qwen2.5-coder:7b")
+        self.assertEqual(brain.model, "qwen2.5-coder:7b")
+        with self.assertRaises(BrainError):
+            brain.set_model("   ")
+
 
 if __name__ == "__main__":
     unittest.main()

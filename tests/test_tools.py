@@ -65,6 +65,22 @@ class TestJarvisTools(unittest.TestCase):
             res = execute_tool("open_user_path", {"target": "documents"})
             self.assertIn("Opened:", res)
             mock_start.assert_called_once()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ws_file = Path(tmp_dir) / "sample.py"
+            out = execute_tool(
+                "create_user_file",
+                {"file_path": str(ws_file), "code": "print(42)", "overwrite": True},
+            )
+            self.assertIn("Created file:", out)
+            self.assertEqual(ws_file.read_text(encoding="utf-8"), "print(42)")
+
+            ws_alias_file = Path(tmp_dir) / "alias_ws.txt"
+            out_alias = execute_tool(
+                "create_file",
+                {"filename": str(ws_alias_file), "content": "ok"},
+            )
+            self.assertIn("Created file:", out_alias)
+            self.assertEqual(ws_alias_file.read_text(encoding="utf-8"), "ok")
 
 
 if __name__ == "__main__":

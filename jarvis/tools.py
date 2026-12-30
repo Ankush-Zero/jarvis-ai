@@ -358,16 +358,50 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 
 
 _ARG_ALIASES: dict[str, tuple[str, ...]] = {
-    "filename": ("file_name", "file", "name", "path"),
-    "content": ("text", "body"),
+    "filename": ("file_name", "file", "filepath", "file_path", "name", "path"),
+    "content": ("text", "body", "contents", "data", "code"),
+    "title": ("topic", "deck_title", "heading"),
     "repository": ("repo", "repo_path"),
     "query": ("search", "q"),
-    "path": ("target", "folder"),
+    "path": ("target", "folder", "filepath", "file_path"),
+    "location": ("folder", "directory", "dir", "where"),
+    "speaker_notes": ("notes",),
+    "slide_number": ("slide_index", "slide"),
+    "append_slides": ("new_slides", "slides"),
+}
+
+
+TOOL_NAME_ALIASES: dict[str, str] = {
+    "create_workspace_file": "write_workspace_file",
+    "write_file": "write_workspace_file",
+    "save_file": "write_workspace_file",
+    "create_file": "create_user_file",
+    "write_user_file": "create_user_file",
+    "new_file": "create_user_file",
+    "read_file": "read_user_file",
+    "edit_file": "edit_user_file",
+    "modify_file": "edit_user_file",
+    "list_files": "list_user_folder",
+    "list_documents": "list_user_folder",
+    "list_folder": "list_user_folder",
+    "create_ppt": "create_powerpoint",
+    "make_ppt": "create_powerpoint",
+    "create_presentation": "create_powerpoint",
+    "make_presentation": "create_powerpoint",
+    "read_ppt": "read_powerpoint",
+    "read_presentation": "read_powerpoint",
+    "edit_ppt": "edit_powerpoint",
+    "edit_presentation": "edit_powerpoint",
+    "read_doc": "read_word_doc",
+    "read_docx": "read_word_doc",
+    "edit_doc": "edit_word_doc",
+    "edit_docx": "edit_word_doc",
+    "read_pdf": "read_pdf_text",
 }
 
 
 def _normalize_tool_kwargs(func: Callable[..., str], raw_args: dict[str, Any]) -> dict[str, Any]:
-    """Map common LLM argument aliases to a tool's expected parameter names."""
+    """Map common LLM argument aliases and drop unknown optional keys."""
     params = inspect.signature(func).parameters
     kwargs = dict(raw_args)
     for canonical, aliases in _ARG_ALIASES.items():
@@ -376,12 +410,17 @@ def _normalize_tool_kwargs(func: Callable[..., str], raw_args: dict[str, Any]) -
                 if alias in kwargs:
                     kwargs[canonical] = kwargs.pop(alias)
                     break
+
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if not has_var_kw:
+        kwargs = {k: v for k, v in kwargs.items() if k in params}
     return kwargs
 
 
 def execute_tool(name: str, arguments: dict[str, Any] | None = None) -> str:
     """Safely execute a registered tool by name and return a text result."""
-    func = TOOL_REGISTRY.get(name)
+    resolved_name = TOOL_NAME_ALIASES.get(name, name)
+    func = TOOL_REGISTRY.get(resolved_name)
     if func is None:
         return f"Unknown tool '{name}'."
 
@@ -389,6 +428,6 @@ def execute_tool(name: str, arguments: dict[str, Any] | None = None) -> str:
     try:
         return str(func(**kwargs))
     except TypeError as exc:
-        return f"Invalid arguments for '{name}': {exc}"
+        return f"Invalid arguments for '{resolved_name}': {exc}"
     except Exception as exc:
-        return f"Tool '{name}' failed: {exc}"
+        return f"Tool '{resolved_name}' failed: {exc}"

@@ -26,8 +26,12 @@ def resolve_workspace_path(
     if raw.startswith(("/", "\\")):
         raise WorkspacePathError("Absolute paths are blocked. Use a relative filename inside workspace/.")
 
+    base = workspace_dir.resolve()
     candidate = Path(raw)
     if candidate.is_absolute():
+        resolved = candidate.resolve()
+        if resolved.is_relative_to(base):
+            return resolved
         raise WorkspacePathError("Absolute paths are blocked. Use a relative filename inside workspace/.")
 
     # Normalize redundant leading './workspace/' or 'workspace/' prefix when targeting workspace/
@@ -38,7 +42,6 @@ def resolve_workspace_path(
         parts = parts[1:]
     candidate = Path(*parts) if parts else Path(raw)
 
-    base = workspace_dir.resolve()
     target = (base / candidate).resolve()
     if not target.is_relative_to(base):
         raise WorkspacePathError("Access denied: path escapes the sandboxed workspace/ folder.")
@@ -258,7 +261,7 @@ WORKSPACE_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "filename": {"type": "string", "description": "Relative filename inside workspace/, e.g. 'app.py'."},
                     "content": {"type": "string", "description": "Full text/code to write into the file."},
                 },
-                "required": ["filename", "content"],
+                "required": ["filename"],
             },
         },
     },

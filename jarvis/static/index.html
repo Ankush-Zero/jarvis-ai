@@ -138,6 +138,18 @@
       border: 1px solid var(--border);
       color: var(--success);
     }
+    .model-select {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.95);
+      color: var(--text);
+      outline: none;
+      cursor: pointer;
+    }
+    .model-select:focus, .model-select:hover { border-color: var(--accent); }
+    .model-select:disabled { opacity: 0.5; cursor: not-allowed; }
 
     #chat-log {
       flex: 1;
@@ -255,8 +267,11 @@
 
   <main>
     <header>
-      <div style="display:flex; gap:8px; align-items:center;">
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <div id="model-badge" class="pill">Model: loading...</div>
+        <select id="model-select" class="model-select" aria-label="Switch Ollama model" onchange="switchModel()">
+          <option value="qwen2.5:3b">qwen2.5:3b</option>
+        </select>
         <div id="mood-badge" class="pill" style="color: var(--accent);">Mood: neutral</div>
       </div>
       <label class="toggle">
@@ -286,8 +301,10 @@
     const speakToggle = document.getElementById("speak-toggle");
     const orb = document.getElementById("orb");
     const orbState = document.getElementById("orb-state");
+    const modelSelect = document.getElementById("model-select");
     let actionBusy = false;
     let activeRequestId = null;
+    let currentModel = "";
 
     (function setGreeting() {
       const hour = new Date().getHours();
@@ -316,6 +333,24 @@
         const data = await res.json();
         document.getElementById("model-badge").textContent =
           data.ollama_running ? `Model: ${data.model} (Online)` : "Ollama Offline";
+        currentModel = data.model || "";
+        const models = Array.isArray(data.available_models) && data.available_models.length
+          ? [...data.available_models]
+          : [];
+        if (currentModel && !models.includes(currentModel)) {
+          models.unshift(currentModel);
+        }
+        modelSelect.innerHTML = "";
+        for (const name of models) {
+          const opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = name;
+          modelSelect.appendChild(opt);
+        }
+        if (currentModel) {
+          modelSelect.value = currentModel;
+        }
+        modelSelect.disabled = actionBusy || !data.ollama_running || models.length === 0;
         document.getElementById("sys-status").textContent = data.system_status;
         document.getElementById("notes-box").textContent = data.notes;
         document.getElementById("memories-box").textContent = data.memories || "No saved memories yet.";
@@ -342,6 +377,7 @@
       activeRequestId = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
       sendBtn.disabled = true;
       micBtn.disabled = true;
+      modelSelect.disabled = true;
       stopBtn.disabled = false;
       setState("Thinking...", true);
 
@@ -464,6 +500,30 @@
       const data = await res.json();
       appendMessage("action", data.message);
       refreshStatus();
+    }
+
+    async function switchModel() {
+      const target = modelSelect.value;
+      if (!target || target === currentModel || actionBusy) return;
+      modelSelect.disabled = true;
+      setState(`Switching to ${target}...`, true);
+      try {
+        const res = await fetch("/api/model", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: target }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          appendMessage("action", `Model switch failed: ${data.error || res.statusText}`);
+        } else {
+          appendMessage("action", data.message || `Switched model to ${target}.`);
+        }
+      } catch (err) {
+        appendMessage("action", `Model switch error: ${err}`);
+      } finally {
+        await refreshStatus();
+      }
     }
 
     async function resetMemory() {

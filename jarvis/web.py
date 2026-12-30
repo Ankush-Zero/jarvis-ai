@@ -49,6 +49,12 @@ class RememberRequest(BaseModel):  # type: ignore[valid-type,misc]
     fact: str
 
 
+class ModelSwitchRequest(BaseModel):  # type: ignore[valid-type,misc]
+    """Payload for POST /api/model."""
+
+    model: str
+
+
 class _SpeechWorker:
     """Runs pyttsx3 on one dedicated thread with Windows COM initialized."""
 
@@ -152,6 +158,7 @@ def create_app(
             "ollama_running": running,
             "model": app_brain.model,
             "model_available": app_brain.model in models,
+            "available_models": models,
             "system_status": get_system_status(),
             "voice_output_available": bool(getattr(app_speaker, "available", False)),
             "voice_input_available": app_listener is not None,
@@ -248,6 +255,48 @@ def create_app(
         cancel_event.set()
         app_brain.reset()
         return {"ok": True}
+
+    @app.post("/api/model")
+    def switch_model(payload: ModelSwitchRequest) -> JSONResponse:
+        target = str(payload.model or "").strip()
+        if not target:
+            return JSONResponse({"error": "Model name is required."}, status_code=400)
+
+        with active_action_lock:
+            if active_request["id"] is not None:
+                return JSONResponse(
+                    {"error": "Cannot switch model while a chat action is running."},
+                    status_code=409,
+                )
+
+        running, models = app_brain.check_status()
+        if not running:
+            return JSONResponse({"error": "Ollama is not running."}, status_code=503)
+        if models and target not in models:
+            return JSONResponse(
+                {"error": f"Model '{target}' is not installed in Ollama. Available: {', '.join(models)}"},
+                status_code=404,
+            )
+
+        if hasattr(app_brain, "set_model"):
+            app_brain.set_model(target)
+        app_brain.model = target
+
+        def _background_warm_up() -> None:
+            try:
+                app_brain.warm_up()
+            except Exception:
+                pass
+
+        threading.Thread(target=_background_warm_up, daemon=True).start()
+        return JSONResponse(
+            {
+                "ok": True,
+                "model": app_brain.model,
+                "available_models": models,
+                "message": f"Switched model to {target}.",
+            }
+        )
 
     return app
 
